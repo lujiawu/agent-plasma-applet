@@ -1,0 +1,23 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "org.kde.plasma.systemmonitor.agents",
+        "Name": "OpenCode Status",
+        "Description": "Shows the most recently updated OpenCode session from the local SQLite database",
+        "Icon": "applications-development",
+        "Version": "0.1.0",
+        "Category": "System Information",
+        "License": "GPL-2.0+",
+        "Authors": [
+            {
+                "Name": "jiawu lu",
+                "Email": "lujiawu@example.com"
+            }
+        ],
+        "Website": "https://opencode.ai",
+        "FormFactors": [
+            "desktop"
+        ]
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

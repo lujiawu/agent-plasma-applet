@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""opencode-status: read-only CLI that lists recently updated OpenCode sessions.
+
+Data flow: QML -> CLI -> SQLite. The CLI is the only component allowed to touch
+SQLite; it never writes and never copies the live database (WAL must stay visible).
+"""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+# ponytail: the session table has no status/is_running column, so "active" and
+# "recent" can only be approximated by how fresh time_updated is. These windows
+# are the calibration knobs — raise them if sessions slip through.
+ACTIVE_WINDOW_SECONDS = 30
+RECENT_WINDOW_MINUTES = 5
+
+# Candidate column names per logical field. Only columns actually present in the
+# probed schema are used, so this survives OpenCode schema drift (spec 8.3).
+ID_CANDIDATES = ("id", "session_id")
+TITLE_CANDIDATES = ("title", "name")
+DIR_CANDIDATES = ("directory", "cwd", "path")
+PROJECT_CANDIDATES = ("project_id", "projectId")
+MODEL_CANDIDATES = ("model",)
+AGENT_CANDIDATES = ("agent",)
+UPDATED_CANDIDATES = (
+    "time_updated", "updated_at", "updatedAt",
+    "time_created", "created_at", "createdAt",
+)
+
+
+def err(error, message, details=None, code=1):
+    out = {
+        "schema_version": SCHEMA_VERSION,
+        "ok": False,
+        "error": error,
+        "message": message,
+        "details": details,
+    }
+    print(json.dumps(out, ensure_ascii=False))
+    return code
+
+
+def pick(columns, candidates):
+    for c in candidates:
+        if c in columns:
+            return c
+    return None
+
+
+def model_id(value):
+    """Extract the model id from a JSON string like {"id":"hy3-free",...}.
+    Falls back to the raw value when not parseable."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            return json.loads(value).get("id", value)
+        except (json.JSONDecodeError, AttributeError):
+            return value
+    return value
+
+
+def to_iso(value):
+    """Convert a time value (unix seconds, unix ms, ISO string, or null) to a
+    timezone-aware ISO 8601 string. Invalid values are preserved as-is."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        try:
+            if value > 1e11:  # milliseconds
+                dt = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+            else:  # seconds
+                dt = datetime.fromtimestamp(value, tz=timezone.utc)
+            return dt.isoformat()
+        except (OverflowError, OSError, ValueError):
+            return value
+    return value
+
+
+def relative_time(value):
+    """Human relative time (Chinese), e.g. '3分钟前'. Mirrors to_iso's >1e11
+    ms/seconds heuristic. Returns None for non-numeric values."""
+    if not isinstance(value, (int, float)):
+        return None
+    secs = value / 1000 if value > 1e11 else value
+    delta = max(0.0, time.time() - secs)
+    if delta < 60:
+        return "刚刚"
+    if delta < 3600:
+        return f"{int(delta // 60)}分钟前"
+    if delta < 86400:
+        return f"{int(delta // 3600)}小时前"
+    return f"{int(delta // 86400)}天前"
+
+
+def project_label(directory):
+    """Basename of the session directory — the reliable human-readable project
+    identifier (the project table's name column is typically null)."""
+    if not directory:
+        return None
+    parts = [p for p in str(directory).split("/") if p]
+    return parts[-1] if parts else None
+
+
+def build_session(row, model_col, agent_col, active_thr):
+    """Build one session dict from a probed-column row."""
+    session = {
+        "id": row[0],
+        "title": row[1],
+        "directory": row[2],
+        "project_id": row[3],
+        "project_label": project_label(row[2]),
+        "updated_at": to_iso(row[4]),
+        "updated_relative": relative_time(row[4]),
+        "active": row[4] > active_thr,
+    }
+    idx = 5
+    if model_col:
+        session["model"] = model_id(row[idx]); idx += 1
+    if agent_col:
+        session["agent"] = row[idx]; idx += 1
+    return session
+
+
+def locate_database(explicit):
+    """Return the database path to use, or None if not found."""
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit))
+    env = os.environ.get("OPENCODE_DB")
+    if env:
+        candidates.append(Path(env))
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) / "opencode" if xdg else Path.home() / ".local" / "share" / "opencode"
+    candidates.append(base / "opencode.db")
+
+    for c in candidates:
+        if c and c.is_file():
+            return c.resolve()
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description="List recently updated OpenCode sessions.")
+    parser.add_argument("--database", help="Explicit path to the OpenCode SQLite database")
+    parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON output")
+    args = parser.parse_args()
+
+    if args.database and not Path(args.database).is_file():
+        return err("database_not_found", "Explicit database path was not found",
+                   details=args.database, code=1)
+    db_path = locate_database(args.database)
+    if db_path is None:
+        return err("database_not_found", "OpenCode SQLite database was not found",
+                   details="checked --database, $OPENCODE_DB, and XDG opencode dir", code=1)
+
+    try:
+        # Read-only URI mode keeps the live WAL visible and forbids writes.
+        uri = f"{db_path.as_uri()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+        conn.execute("PRAGMA query_only = ON")
+        conn.execute("PRAGMA busy_timeout = 2000")
+        cur = conn.cursor()
+    except sqlite3.Error as e:
+        return err("database_unreadable", "Could not open database in read-only mode",
+                   details=str(e), code=2)
+
+    try:
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        tables = {r[0] for r in cur.fetchall()}
+        if "session" not in tables:
+            conn.close()
+            return err("schema_error", "session table not found in database",
+                       details=sorted(tables), code=3)
+
+        cur.execute('PRAGMA table_info("session")')
+        columns = {r[1] for r in cur.fetchall()}
+
+        id_col = pick(columns, ID_CANDIDATES)
+        title_col = pick(columns, TITLE_CANDIDATES)
+        dir_col = pick(columns, DIR_CANDIDATES)
+        proj_col = pick(columns, PROJECT_CANDIDATES)
+        model_col = pick(columns, MODEL_CANDIDATES)
+        agent_col = pick(columns, AGENT_CANDIDATES)
+        upd_col = pick(columns, UPDATED_CANDIDATES)
+
+        if id_col is None or upd_col is None:
+            conn.close()
+            return err("unsupported_schema", "Required session columns are missing",
+                       details={"id": id_col, "updated": upd_col}, code=3)
+
+        cols = [id_col, title_col, dir_col, proj_col, upd_col]
+        if model_col:
+            cols.append(model_col)
+        if agent_col:
+            cols.append(agent_col)
+        col_list = ", ".join(chr(34) + c + chr(34) for c in cols)
+
+        # Sample the newest row: detects the timestamp unit (same >1e11 heuristic
+        # as to_iso) and tells us whether the table is empty.
+        cur.execute(f'SELECT {col_list} FROM "session" ORDER BY "{upd_col}" DESC LIMIT 1')
+        sample = cur.fetchone()
+
+        active_count = 0
+        recent_count = 0
+        sessions = []
+        if sample is not None and isinstance(sample[4], (int, float)):
+            now = time.time()
+            if sample[4] > 1e11:  # milliseconds
+                active_thr = now * 1000 - ACTIVE_WINDOW_SECONDS * 1000
+                recent_thr = now * 1000 - RECENT_WINDOW_MINUTES * 60 * 1000
+            else:  # seconds
+                active_thr = now - ACTIVE_WINDOW_SECONDS
+                recent_thr = now - RECENT_WINDOW_MINUTES * 60
+
+            # True counts via one conditional aggregate — unaffected by the safety
+            # LIMIT on the list below (spec 15.6: no message/part body scan).
+            try:
+                cur.execute(
+                    f'SELECT COUNT(CASE WHEN "{upd_col}" > ? THEN 1 END), '
+                    f'COUNT(CASE WHEN "{upd_col}" > ? THEN 1 END) FROM "session"',
+                    (active_thr, recent_thr),
+                )
+                active_count, recent_count = cur.fetchone()
+            except sqlite3.Error:
+                active_count = 0
+                recent_count = 0
+
+            # Sessions inside the recent window, newest first. The window bounds
+            # the result; LIMIT 50 is a safety cap for clock skew / update bursts.
+            try:
+                cur.execute(
+                    f'SELECT {col_list} FROM "session" '
+                    f'WHERE "{upd_col}" > ? ORDER BY "{upd_col}" DESC LIMIT 50',
+                    (recent_thr,),
+                )
+                rows = cur.fetchall()
+            except sqlite3.Error:
+                rows = []
+            for row in rows:
+                sessions.append(build_session(row, model_col, agent_col, active_thr))
+        conn.close()
+    except sqlite3.Error as e:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+        return err("sqlite_error", "SQLite query failed", details=str(e), code=2)
+
+    queried_at = datetime.now(timezone.utc).isoformat()
+    out = {
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "database": str(db_path),
+        "has_session": sample is not None,
+        "sessions": sessions,
+        "active_count": active_count,
+        "recent_count": recent_count,
+        "queried_at": queried_at,
+    }
+    print(json.dumps(out, ensure_ascii=False, indent=2 if args.pretty else None))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
