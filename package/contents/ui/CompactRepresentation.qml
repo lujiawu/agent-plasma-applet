@@ -1,6 +1,8 @@
 import QtQuick
+import QtQuick.Layouts
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
+import org.kde.plasma.core as PlasmaCore
 
 PlasmaComponents.ToolButton {
     id: compact
@@ -8,46 +10,70 @@ PlasmaComponents.ToolButton {
     checked: root.expanded
     onClicked: root.expanded = !root.expanded
     display: PlasmaComponents.ToolButton.IconOnly
-    // The panel latches the compact width at load and never re-flows. The label's
-    // implicitWidth can be under-measured then (bold +2 font metrics resolve late),
-    // so floor it with a font-scaled gridUnit value the first latch is wide enough.
-    implicitWidth: Math.max(contentBox.implicitWidth, Kirigami.Units.gridUnit * 3)
+    // Fixed 4x gridUnit-wide slot so the three dot+count groups are never
+    // clipped by the panel layout. Vertical panels keep the width the panel
+    // gives them (0 minimum) instead of forcing a horizontal slot width.
+    Layout.minimumWidth: Plasmoid.formFactor === PlasmaCore.Types.Horizontal ? Kirigami.Units.gridUnit * 4 : 0
+    Layout.preferredWidth: Kirigami.Units.gridUnit * 4
+    Layout.maximumWidth: Kirigami.Units.gridUnit * 4
+    implicitWidth: Kirigami.Units.gridUnit * 4
 
     PlasmaComponents.ToolTip {
-        text: root.recentCount > 0
-              ? "活跃(30秒): " + root.activeCount + "  ·  近5分钟: " + root.recentCount
-              : "OpenCode Status"
+        text: root.totalCount > 0
+              ? "working " + (root.counts.working || 0) + " · blocked " + (root.counts.blocked || 0) + " · done " + (root.counts.done || 0)
+              : "Agent Status"
     }
 
-    // The number lives in contentItem (the one slot proven to draw — overlay
-    // children of a ToolButton never showed). Icon and number are stacked and the
+    // The badge lives in contentItem (the one slot proven to draw — overlay
+    // children of a ToolButton never showed). Icon and badge are stacked and the
     // size is the max of both, so the width is fixed from load and never re-flows
-    // when the count appears/disappears (a growing RowLayout got clipped by the
-    // panel, which keeps the width it first allocated).
+    // when counts appear/disappear (a growing RowLayout got clipped by the panel,
+    // which keeps the width it first allocated).
     contentItem: Item {
         id: contentBox
-        implicitWidth: Math.max(statusIcon.implicitWidth, runningLabel.implicitWidth)
-        implicitHeight: Math.max(statusIcon.implicitHeight, runningLabel.implicitHeight)
+        implicitWidth: Math.max(statusIcon.implicitWidth, badgeRow.implicitWidth)
+        implicitHeight: Math.max(statusIcon.implicitHeight, badgeRow.implicitHeight)
 
         Kirigami.Icon {
             id: statusIcon
             anchors.centerIn: parent
-            visible: root.recentCount === 0
+            visible: !root.dataAvailable && root.totalCount === 0
             implicitWidth: Kirigami.Units.iconSizes.smallMedium
             implicitHeight: Kirigami.Units.iconSizes.smallMedium
             source: root.loading ? "view-refresh" : "applications-development"
         }
 
         // text stays bound even when hidden, so its implicitWidth reserves the
-        // "N | N" space from load and the panel never clips a later wider value.
-        PlasmaComponents.Label {
-            id: runningLabel
+        // badge space from load and the panel never clips a later wider value.
+        RowLayout {
+            id: badgeRow
             anchors.centerIn: parent
-            visible: root.recentCount > 0
-            text: root.activeCount + " | " + root.recentCount
-            color: Kirigami.Theme.positiveTextColor
-            font.bold: true
-            font.pointSize: Kirigami.Theme.defaultFont.pointSize + 2
+            visible: root.totalCount > 0
+            spacing: Kirigami.Units.smallSpacing
+            Repeater {
+                model: [
+                    { color: root.statusColor("working"), count: root.counts.working || 0 },
+                    { color: root.statusColor("blocked"), count: root.counts.blocked || 0 },
+                    { color: root.statusColor("done"), count: root.counts.done || 0 }
+                ]
+                RowLayout {
+                    spacing: 2
+                    Rectangle {
+                        width: 6
+                        height: 6
+                        radius: width / 2
+                        color: modelData.color
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                    PlasmaComponents.Label {
+                        text: modelData.count
+                        color: Kirigami.Theme.textColor
+                        font.bold: true
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+            }
         }
     }
 

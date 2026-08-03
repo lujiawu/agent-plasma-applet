@@ -1,4 +1,4 @@
-# OpenCode Status Plasmoid — Specification (MVP)
+# Agent Status Plasmoid — Specification (MVP)
 
 Authoritative baseline for the `org.kde.plasma.systemmonitor.agents` applet.
 This document freezes the **currently implemented** MVP. It is the reference
@@ -6,25 +6,25 @@ for reviewing CLI/QML changes. Future enhancements are NOT covered here.
 
 ## 1. Overview
 
-A read-only KDE Plasma 6 applet that shows the **most recently updated**
-OpenCode session from the local OpenCode SQLite database. It never writes to,
-migrates, or copies the database.
+A read-only KDE Plasma 6 applet that shows the **current status** of herdr
+agents from `~/.cache/herdr-state.json` (written atomically by herdr-bridge).
+It never writes to, migrates, or copies the state file.
 
-## 2. Architecture & Data Flow (§15.1)
+## 2. Architecture & Data Flow
 
 ```
 QML (main / Compact / Full)
    -> Plasma5Support.DataSource (engine: executable; fixed-path command)
       -> CLI: package/contents/code/opencode-status
-         -> OpenCode SQLite (read-only)
+         -> ~/.cache/herdr-state.json (read-only)
 ```
 
-**Iron rule:** QML MUST NOT read SQLite directly. The only component allowed
-to touch the database is the CLI.
+**Iron rule:** QML MUST NOT read the state file (or anything else) directly.
+The only component allowed to touch the file is the CLI.
 
 ## 3. Package Structure
 
-- Install source: `package/` (NOT the repo root). See §12 for the install trap.
+- Install source: `package/` (NOT the repo root). See §10 for the install trap.
 - `KPackageStructure`: `Plasma/Applet`
 - `KPlugin.Id`: `org.kde.plasma.systemmonitor.agents`
 - `X-Plasma-API-Minimum-Version`: `6.0`
@@ -35,174 +35,122 @@ to touch the database is the CLI.
   - `package/contents/ui/CompactRepresentation.qml`
   - `package/contents/ui/FullRepresentation.qml`
 
-## 4. CLI Protocol (§7.3 JSON)
+## 4. CLI Protocol
 
 Invocation:
 
 ```
-opencode-status [--database PATH] [--pretty]
+opencode-status [--state-file PATH] [--watch] [--pretty]
 ```
 
-- `--database PATH`: explicit DB path. If given and missing -> `database_not_found` (exit 1).
+- `--state-file PATH`: explicit state file path (default `$HERDR_STATE_FILE`,
+  else `$XDG_CACHE_HOME/herdr-state.json`, else `~/.cache/herdr-state.json`).
+- `--watch`: block (inotify on the parent directory) until the state file
+  changes, then print once and exit. Default (no `--watch`) is a one-shot
+  snapshot. `--watch` setup failure -> `watch_failed` (exit 2).
 - `--pretty`: pretty-print JSON (human inspection only; QML uses compact).
 
 Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
 
 ```jsonc
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "ok": true,
-  "database": "/abs/path/opencode.db",
-  "has_session": true,
-  "sessions": [
+  "state_file": "/home/u/.cache/herdr-state.json",
+  "count": 2,
+  "counts": {
+    "working": 1, "blocked": 0, "done": 0, "idle": 0, "unknown": 1
+  },
+  "agents": [
     {
-      "id": "ses_xxx",
-      "title": "…",
-      "directory": "/home/u/proj",
-      "project_id": "global",
-      "project_label": "proj",  // basename of directory (project.name is usually null)
-      "updated_at": "2026-07-17T12:34:56.789012+00:00",  // ISO 8601 UTC, or null
-      "updated_relative": "3分钟前",  // human relative time (Chinese), or null
-      "active": true,           // updated within ACTIVE_WINDOW_SECONDS
-      "model": "hy3-free",      // extracted from model JSON {"id":...}
-      "agent": "build"
+      "status": "working",
+      "folder": "c-iot-server",
+      "workspace": "w1E",
+      "title": "✅ c-iot-server"
     }
   ],
-  "active_count": 1,            // sessions updated within ACTIVE_WINDOW_SECONDS (30s)
-  "recent_count": 3,            // sessions updated within RECENT_WINDOW_MINUTES (5min)
-  "queried_at": "2026-07-18T07:54:00.000000+00:00",
+  "queried_at": "2026-08-03T07:36:36.946831+00:00",
   // on failure:
-  "error": "database_not_found",
+  "error": "state_not_found",
   "message": "…",
   "details": "…"
 }
 ```
 
-- On success `ok=true`; `has_session=false` when the `session` table is empty
-  (or has no rows). `sessions` is then `[]`.
-- `sessions` lists rows whose `time_updated` falls inside the recent window,
-  newest first, capped at 50 (a safety bound for clock skew / update bursts).
-  Each row carries `updated_relative` (Chinese human time) and `active`
-  (inside the 30s active window). `project_label` is the directory basename —
-  the `project.name` column is usually null, so no JOIN is used.
-- `active_count` / `recent_count` count sessions whose `time_updated` falls inside
-  the active window (CLI constant `ACTIVE_WINDOW_SECONDS`, default 30) and the
-  recent window (`RECENT_WINDOW_MINUTES`, default 5). The `session` table has no
-  status column, so both approximate "running" by recency; they come from one
-  conditional-aggregate `COUNT` over `session` (no message/part scan, spec 15.6 safe).
-- On failure `ok=false` and `error`/`message`/`details` are present.
+- `counts` always contains all five keys (`working|blocked|done|idle|unknown`).
+- Unknown/absent `status` values are bucketed into `unknown`. Non-dict array
+  items are skipped. Empty `folder/workspace/title` are kept as empty strings.
+- The array order is preserved from the state file (already sorted by
+  herdr-bridge by `workspace, folder`).
 
-## 5. Database Location Priority
+## 5. State File Location Priority
 
 Resolved in order; first existing file wins:
 
-1. `--database <path>` (explicit; missing -> `database_not_found`, exit 1)
-2. `$OPENCODE_DB`
-3. `$XDG_DATA_HOME/opencode/opencode.db`
-4. `~/.local/share/opencode/opencode.db`
+1. `--state-file <path>` (explicit; missing -> `state_not_found`, exit 1)
+2. `$HERDR_STATE_FILE`
+3. `$XDG_CACHE_HOME/herdr-state.json`
+4. `~/.cache/herdr-state.json`
 
-## 6. Read-Only Connection (§8.2)
+## 6. Read-Only Guarantees
 
-```python
-uri = f"{db.resolve().as_uri()}?mode=ro"
-conn = sqlite3.connect(uri, uri=True)
-conn.execute("PRAGMA query_only = ON")
-conn.execute("PRAGMA busy_timeout = 2000")
-```
+- The CLI only ever reads the file (`read_text`); it never writes, never
+  creates temp files, never copies.
+- State semantics are only the four documented fields
+  (`status/folder/workspace/title`). See `docs/herdr-state.md`.
 
-- MUST NOT set `immutable=1` (hides WAL updates).
-- MUST NOT copy the `.db` file for reads (WAL would be lost). Connect to the
-  live file directly.
+## 7. Error Types & Exit Codes
 
-## 7. Schema Drift Handling (§8.3)
+| error              | exit | trigger                                          |
+| ------------------ | ---- | ------------------------------------------------ |
+| `state_not_found`  | 1    | state file missing                               |
+| `state_unreadable` | 2    | read error (OSError)                             |
+| `invalid_json`     | 2    | file is not valid JSON, or root is not an array  |
+| `watch_failed`     | 2    | inotify init / add_watch failed (dir missing)    |
 
-The CLI does NOT hardcode column names. It probes:
+## 8. QML Contract
 
-```sql
-SELECT name FROM sqlite_master WHERE type='table';
-PRAGMA table_info("session");
-```
-
-Logical field -> candidate columns (first present wins):
-
-| Logical       | Candidates                                            |
-| ------------- | ----------------------------------------------------- |
-| id            | `id`, `session_id`                                    |
-| title         | `title`, `name`                                       |
-| directory     | `directory`, `cwd`, `path`                            |
-| project_id    | `project_id`, `projectId`                             |
-| model         | `model`                                               |
-| agent         | `agent`                                               |
-| updated       | `time_updated`, `updated_at`, `updatedAt`, `time_created`, `created_at`, `createdAt` |
-
-- `session` table absent -> `schema_error` (exit 3).
-- `id` or `updated` column missing -> `unsupported_schema` (exit 3).
-
-## 8. Timestamp Conversion
-
-`updated` is INTEGER (or ISO string, or NULL).
-
-- value `> 1e11` -> milliseconds
-- otherwise -> seconds
-- output: timezone-aware ISO 8601 (`datetime.fromtimestamp(..., tz=utc).isoformat()`)
-- `NULL` or unparseable -> preserved as-is / `null`, never aborts the query
-
-## 9. Error Types & Exit Codes
-
-| error                 | exit | trigger                                          |
-| --------------------- | ---- | ------------------------------------------------ |
-| `database_not_found`  | 1    | explicit path missing, or no candidate DB found  |
-| `database_unreadable` | 2    | cannot open in read-only mode                    |
-| `sqlite_error`        | 2    | query failed after open                          |
-| `schema_error`        | 3    | `session` table absent                          |
-| `unsupported_schema`  | 3    | required `id`/`updated` column missing          |
-
-## 10. Query Shape & Refresh (§15.6)
-
-```sql
--- probe newest row: detect timestamp unit (ms vs s) + emptiness
-SELECT <probed cols> FROM "session" ORDER BY "<updated>" DESC LIMIT 1;
--- true counts, one conditional aggregate (no body scan):
-SELECT COUNT(CASE WHEN "<updated>" > :active_thr THEN 1 END),
-       COUNT(CASE WHEN "<updated>" > :recent_thr THEN 1 END) FROM "session";
--- list inside the recent window, newest first, safety-capped:
-SELECT <probed cols> FROM "session"
-  WHERE "<updated>" > :recent_thr ORDER BY "<updated>" DESC LIMIT 50;
-```
-
-- Reading N `session` rows is cheap; the hard rule (§15.6) is **no `message`/
-  `part` body scan**. Token counters and `cost` are intentionally NOT queried.
-- The recent window bounds the list; `LIMIT 50` is only a safety cap. No
-  `project` JOIN (its `name` column is usually null) — `project_label` is the
-  directory basename instead.
-- The CLI is stateless and single-shot. Refresh is driven by the QML Timer.
-
-## 11. QML Contract
-
-- `main.qml` owns state: `loading`, `dataAvailable`, `errorMessage`, `errorType`,
-  `sessions` (array), `activeCount`, `recentCount`.
-- Refresh: `Plasma5Support.DataSource` with `engine: "executable"` (Plasma 6 has
-  NO `Process` QML type). `refresh()` calls `cli.connectSource(cliCommand)`;
-  `onNewData` reads `data["stdout"]` / `data["exit code"]` then
-  `disconnectSource(sourceName)`. `cliCommand` is the fixed resolved path
-  `Qt.resolvedUrl("../code/opencode-status").replace("file://","")`. The
-  executable engine takes a shell command STRING; this still satisfies §9.2
-  because the command is a fixed path and the CLI self-resolves the DB (§5) — no
-  untrusted data enters the command.
-- Timer: `interval: 15000`, `repeat: true`, `running: true`; also fires on
-  `Component.onCompleted`. `refresh()` is a no-op while `loading` is true.
+- `main.qml` owns state: `loading`, `watching`, `dataAvailable`,
+  `errorMessage`, `errorType`, `agents` (array), `counts`, `totalCount`, and
+  `statusColor(s)` for the per-status dot colors:
+  - `working` -> `#2ecc71` (green), `blocked` -> `#e74c3c` (red),
+    `done` -> `#3498db` (blue), idle/unknown -> `#95a5a6` (grey).
+- Refresh is **event-driven** (no Timer polling):
+  1. `Component.onCompleted` -> `refresh()`: one-shot snapshot
+     `cli.connectSource(cliCommand)`.
+  2. `onNewData`: `disconnectSource`, parse `data["stdout"]`/`data["exit code"]`,
+     update state, then start a single-shot 500ms `rearmTimer`.
+  3. `rearmTimer` -> `watch()`: `cli.connectSource(cliCommand + " --watch")`;
+     the CLI blocks on inotify until the state file changes, then prints and
+     exits; the next `onNewData` repeats the cycle.
+  - The 500ms debounce prevents a tight spawn loop if `--watch` exits
+    immediately with an error (e.g. state-file directory missing).
+  - The executable engine takes a shell command STRING; this is safe because
+    the command is a fixed path and the CLI self-resolves the state file — no
+    untrusted data enters the command.
 - Four states:
-  - **loading**: `BusyIndicator` visible; icon shows `view-refresh`.
-  - **success**: `dataAvailable` (`sessions.length > 0`) -> render a count row
-    plus a `ListView` of sessions (active dot + title + `project_label · model ·
-    updated_relative`).
-  - **empty**: `!dataAvailable && errorType === ""` -> "无活跃 / 近5分钟会话".
+  - **loading**: `BusyIndicator` visible; compact icon shows `view-refresh`.
+  - **success**: `dataAvailable` (`agents.length > 0`) -> count row
+    (`working/blocked/done`) plus a `ListView` of agents
+    (status dot + title + `status · folder · workspace`).
+  - **empty**: `!dataAvailable && errorType === ""` -> "无正在运行的 agent".
   - **error**: `errorType !== ""` -> show `errorMessage`/`errorType`; compact
     shows a `!` badge.
-- `onFinished`: parse stdout JSON; map `exitCode != 0` / empty / `!ok` /
-  empty `sessions` / parse failure to the appropriate state.
+- Compact representation: three dot+count groups (working / blocked / done).
+- `onFinished` mapping: `exitCode != 0` / empty stdout / `!ok` / empty
+  `agents` / parse failure -> the appropriate state above.
 
-## 12. Install Constraint
+## 9. CLI Invariants
+
+- Stateless and single-shot per invocation. `--watch` adds an inotify block
+  before reading.
+- Listening on the **parent directory** (not the file inode) is required:
+  herdr-bridge writes atomically via `os.replace`, which invalidates the file
+  inode.
+- Watch mask: `IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE |
+  IN_CREATE`, filtered to the target basename.
+
+## 10. Install Constraint
 
 `kpackagetool6` refuses (and can lock the shell cwd) when the install source is
 the same as the target dir. Always install from `package/`:
@@ -213,14 +161,10 @@ cd /tmp && bash scripts/install.sh
 
 `scripts/install.sh` runs `--upgrade` then falls back to `--install`.
 
-## 13. Testing Constraint
+## 11. Testing Constraint
 
 `pytest` is NOT installed on this host. Tests are hand-written
-(`tests/test_status_cli.py`) using `subprocess` + `sqlite3` fixtures. They MUST
-never touch the real OpenCode DB — only temp copies / synthetic DBs.
-
-## 14. Environment Notes (probed 2026-07-17)
-
-- Real DB: `~/.local/share/opencode/opencode.db` (~835 MB, active WAL, 309 sessions).
-- `session` columns used: `id, title, directory, project_id, time_updated(INTEGER ms),
-  model(JSON), agent`. Other columns (token counters, cost, etc.) are out of scope.
+(`tests/test_status_cli.py`) using `subprocess` + temp-file fixtures. They MUST
+never touch the real herdr state file — only temp copies / synthetic files.
+The `--watch` test writes via tmp+`os.replace` to mirror herdr-bridge's atomic
+write.

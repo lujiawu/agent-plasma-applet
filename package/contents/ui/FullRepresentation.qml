@@ -21,13 +21,13 @@ ColumnLayout {
             implicitHeight: Kirigami.Units.iconSizes.medium
         }
         PlasmaComponents.Label {
-            text: "OpenCode Status"
+            text: "Agent Status"
             font.bold: true
         }
         Item { Layout.fillWidth: true }
         PlasmaComponents.Button {
             text: root.loading ? "…" : "Refresh"
-            enabled: !root.loading
+            enabled: !root.loading && !root.watching
             onClicked: root.refresh()
         }
     }
@@ -35,7 +35,7 @@ ColumnLayout {
     PlasmaComponents.Label {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === "" && root.dataAvailable
-        text: "活跃(30秒): " + root.activeCount + "  ·  近5分钟: " + root.recentCount
+        text: "working " + (root.counts.working || 0) + " · blocked " + (root.counts.blocked || 0) + " · done " + (root.counts.done || 0)
         color: Kirigami.Theme.disabledTextColor
     }
 
@@ -67,7 +67,7 @@ ColumnLayout {
         Layout.fillHeight: true
         visible: !root.loading && root.errorType === "" && !root.dataAvailable
         PlasmaComponents.Label {
-            text: "无活跃 / 近5分钟会话"
+            text: "无正在运行的 agent"
             color: Kirigami.Theme.disabledTextColor
             wrapMode: Text.Wrap
         }
@@ -77,7 +77,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         visible: !root.loading && root.errorType === "" && root.dataAvailable
-        model: root.sessions
+        model: root.agents
         clip: true
         spacing: Kirigami.Units.smallSpacing
         delegate: RowLayout {
@@ -87,21 +87,20 @@ ColumnLayout {
                 width: Kirigami.Units.smallSpacing
                 height: width
                 radius: width / 2
-                color: modelData.active ? Kirigami.Theme.positiveTextColor
-                                        : Kirigami.Theme.disabledTextColor
+                color: root.statusColor(modelData.status)
                 Layout.alignment: Qt.AlignVCenter
             }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
                 PlasmaComponents.Label {
-                    text: modelData.title || "(untitled)"
+                    text: modelData.title || modelData.folder || "(untitled)"
                     elide: Text.ElideRight
                     font.bold: true
                     Layout.fillWidth: true
                 }
                 PlasmaComponents.Label {
-                    text: [modelData.project_label, modelData.model, modelData.updated_relative]
+                    text: [modelData.status, modelData.folder, modelData.workspace]
                           .filter(function(p) { return p; }).join(" · ")
                     color: Kirigami.Theme.disabledTextColor
                     elide: Text.ElideRight

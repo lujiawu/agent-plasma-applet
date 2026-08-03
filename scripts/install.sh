@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or upgrade the OpenCode Status plasmoid.
+# Install or upgrade the Agent Status plasmoid.
 #
 # The package source lives in package/ (NOT the repo root). kpackagetool6 refuses
 # to install when the source directory is the same as the install target and can

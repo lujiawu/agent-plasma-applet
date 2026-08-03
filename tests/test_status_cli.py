@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixture tests for opencode-status CLI. Never touches the real OpenCode DB."""
+"""Fixture tests for opencode-status CLI. Never touches the real herdr state file."""
 import json
 import shutil
 import subprocess
@@ -10,8 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "package" / "contents" / "code" / "opencode-status"
-
-import sqlite3
 
 PASS = 0
 FAIL = 0
@@ -27,152 +25,98 @@ def check(name, cond):
         print(f"FAIL  {name}")
 
 
-def run_cli(db_path, extra=None):
-    cmd = [sys.executable, str(CLI), "--database", str(db_path)]
+def run_cli(state_path, extra=None):
+    cmd = [sys.executable, str(CLI), "--state-file", str(state_path)]
     if extra:
         cmd += extra
     p = subprocess.run(cmd, capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
 
-def make_db(path, schema_sql, rows):
-    conn = sqlite3.connect(str(path))
-    conn.executescript(schema_sql)
-    if rows:
-        conn.executemany(
-            'INSERT INTO "session" (id, title, directory, project_id, time_updated) VALUES (?,?,?,?,?)',
-            rows,
-        )
-    conn.commit()
-    conn.close()
-
-
-SESSION_SCHEMA = """
-CREATE TABLE "session" (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    directory TEXT NOT NULL,
-    project_id TEXT,
-    time_updated INTEGER
-);
-"""
+def write_state(path, items):
+    path.write_text(json.dumps(items, ensure_ascii=False))
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="opencode-status-test-"))
+    tmp = Path(tempfile.mkdtemp(prefix="agent-status-test-"))
     try:
-        # 1. explicit database not found -> exit 1, no fallback
-        rc, out, err = run_cli(tmp / "nope.db")
+        # 1. missing state file -> exit 1
+        rc, out, err = run_cli(tmp / "nope.json")
         j = json.loads(out)
-        check("explicit_missing exit=1", rc == 1)
-        check("explicit_missing error", j["ok"] is False and j["error"] == "database_not_found")
+        check("missing exit=1", rc == 1)
+        check("missing error", j["ok"] is False and j["error"] == "state_not_found")
 
-        # 2. empty database (no session table) -> schema_error
-        empty = tmp / "empty.db"
-        sqlite3.connect(str(empty)).close()
+        # 2. invalid JSON -> exit 2
+        bad = tmp / "bad.json"
+        bad.write_text("not json at all")
+        rc, out, err = run_cli(bad)
+        j = json.loads(out)
+        check("invalid_json exit=2", rc == 2 and j["error"] == "invalid_json")
+
+        # 3. root not an array -> exit 2
+        obj = tmp / "obj.json"
+        obj.write_text('{"status":"working"}')
+        rc, out, err = run_cli(obj)
+        j = json.loads(out)
+        check("root_not_array exit=2", rc == 2 and j["error"] == "invalid_json")
+
+        # 4. empty array -> ok, count 0, no agents
+        empty = tmp / "empty.json"
+        write_state(empty, [])
         rc, out, err = run_cli(empty)
         j = json.loads(out)
-        check("no_session_table exit=3", rc == 3 and j["error"] == "schema_error")
+        check("empty ok", j["ok"] and j["count"] == 0 and j["agents"] == [])
 
-        # 3. empty session table -> has_session false, empty list
-        edb = tmp / "esession.db"
-        make_db(edb, SESSION_SCHEMA, [])
-        rc, out, err = run_cli(edb)
-        j = json.loads(out)
-        check("empty_session ok+false", j["ok"] and j["has_session"] is False and j["sessions"] == [])
-
-        # 4. standard fields, seconds timestamp, recent window, newest first
-        sdb = tmp / "std.db"
-        now_s = int(time.time())
-        make_db(sdb, SESSION_SCHEMA, [
-            ("ses_a", "First", "/home/u/proj", "p1", now_s - 100),
-            ("ses_b", "Second 最新", "/home/u/proj two", "p2", now_s - 10),
+        # 5. mixed statuses -> counts, mapping, order preserved
+        mixed = tmp / "mixed.json"
+        write_state(mixed, [
+            {"status": "working", "folder": "proj", "workspace": "w1", "title": "t1"},
+            {"status": "blocked", "folder": "watch", "workspace": "w2", "title": "t2"},
+            {"status": "done", "folder": "old", "workspace": "w3", "title": "t3"},
+            {"status": "weird", "folder": "x", "workspace": "", "title": ""},
+            "not-a-dict",
         ])
-        rc, out, err = run_cli(sdb)
+        rc, out, err = run_cli(mixed)
         j = json.loads(out)
-        s0 = j["sessions"][0]
-        check("std ok+has_session", j["ok"] and j["has_session"])
-        check("std list len", len(j["sessions"]) == 2)
-        check("std newest first", s0["id"] == "ses_b")
-        check("std unicode title", s0["title"] == "Second 最新")
-        check("std space path", s0["directory"] == "/home/u/proj two")
-        check("std project_label", s0["project_label"] == "proj two")
-        check("std iso seconds", "T" in s0["updated_at"] and "1970" not in s0["updated_at"])
-        check("std relative time", s0["updated_relative"] is not None)
-        check("std active flags", s0["active"] is True and j["sessions"][1]["active"] is False)
+        check("mixed ok count", j["ok"] and j["count"] == 4)
+        check("mixed counts", j["counts"]["working"] == 1 and j["counts"]["blocked"] == 1
+              and j["counts"]["done"] == 1 and j["counts"]["unknown"] == 1)
+        check("mixed unknown fallback", j["agents"][3]["status"] == "unknown")
+        check("mixed non-dict skipped", len(j["agents"]) == 4)
+        check("mixed fields mapped", j["agents"][0] == {"status": "working", "folder": "proj",
+                                                         "workspace": "w1", "title": "t1"})
+        check("mixed empty fields kept", j["agents"][3]["folder"] == "x" and j["agents"][3]["workspace"] == "")
 
-        # 5. milliseconds timestamp
-        mdb = tmp / "ms.db"
-        now_ms = int(time.time() * 1000)
-        make_db(mdb, SESSION_SCHEMA, [("ses_m", "Ms", "/d", "p", now_ms - 10000)])
-        rc, out, err = run_cli(mdb)
+        # 6. read-only: CLI must not modify the state file
+        ro = tmp / "ro.json"
+        write_state(ro, [{"status": "working", "folder": "p", "workspace": "w", "title": "t"}])
+        size_before = ro.stat().st_size
+        run_cli(ro)
+        check("read-only no write", ro.stat().st_size == size_before)
+
+        # 7. --watch: blocks, then fires on atomic replace with the new state
+        wfile = tmp / "watch.json"
+        write_state(wfile, [{"status": "working", "folder": "p", "workspace": "w", "title": "t"}])
+        proc = subprocess.Popen(
+            [sys.executable, str(CLI), "--state-file", str(wfile), "--watch"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        time.sleep(0.4)
+        check("watch blocks (still running)", proc.poll() is None)
+        tmp_file = tmp / "watch.json.tmp"
+        tmp_file.write_text(json.dumps([{"status": "blocked", "folder": "p", "workspace": "w", "title": "t"}]))
+        tmp_file.replace(wfile)
+        out = proc.stdout.readline()
+        proc.wait(timeout=5)
+        check("watch exit=0", proc.returncode == 0)
         j = json.loads(out)
-        s0 = j["sessions"][0]
-        check("ms timestamp converted", "T" in s0["updated_at"] and "1970" not in s0["updated_at"])
-        check("ms in list active", s0["id"] == "ses_m" and s0["active"] is True)
+        check("watch got new state", j["ok"] and j["counts"]["blocked"] == 1 and j["agents"][0]["status"] == "blocked")
 
-        # 6. null updated time does not crash -> has_session true, empty list
-        ndb = tmp / "null.db"
-        make_db(ndb, SESSION_SCHEMA, [("ses_n", "Null", "/d", "p", None)])
-        rc, out, err = run_cli(ndb)
-        j = json.loads(out)
-        check("null time handled", j["ok"] and j["has_session"] and j["sessions"] == [])
-
-        # 7. read-only: CLI must not modify the db file
-        rdb = tmp / "ro.db"
-        make_db(rdb, SESSION_SCHEMA, [("ses_r", "Ro", "/d", "p", 1700000000)])
-        size_before = rdb.stat().st_size
-        run_cli(rdb)
-        size_after = rdb.stat().st_size
-        check("read-only no write", size_before == size_after)
-
-        # 8. compatible column naming (updated_at instead of time_updated)
-        cdb = tmp / "compat.db"
-        now_s = int(time.time())
-        sqlite3.connect(str(cdb)).executescript(f"""
-            CREATE TABLE "session" (
-                id TEXT, title TEXT, directory TEXT, project_id TEXT, updated_at INTEGER
-            );
-            INSERT INTO "session" VALUES ('ses_c','C','/d','p',{now_s - 5});
-        """)
-        rc, out, err = run_cli(cdb)
-        j = json.loads(out)
-        check("compat updated_at picked", j["ok"] and j["sessions"][0]["id"] == "ses_c")
-
-        # 9. invalid database file -> sqlite_error
-        idb = tmp / "invalid.db"
-        idb.write_text("not a sqlite file at all")
-        rc, out, err = run_cli(idb)
-        j = json.loads(out)
-        check("invalid_db sqlite_error", rc == 2 and j["error"] == "sqlite_error")
-
-        # 10. active/recent counts: seconds timestamps, 30s active + 5-min recent windows
-        rdb2 = tmp / "running.db"
-        now_s = int(time.time())
-        make_db(rdb2, SESSION_SCHEMA, [
-            ("ses_now", "Now", "/d", "p", now_s - 10),         # 10s ago -> active + recent
-            ("ses_recent", "Recent", "/d", "p", now_s - 200),  # ~3 min ago -> recent only
-            ("ses_stale", "Stale", "/d", "p", now_s - 3600),   # 1 h ago -> neither
-        ])
-        rc, out, err = run_cli(rdb2)
-        j = json.loads(out)
-        check("active seconds window", j["active_count"] == 1)
-        check("recent seconds window", j["recent_count"] == 2)
-        check("list = recent window", len(j["sessions"]) == 2 and j["sessions"][0]["id"] == "ses_now")
-        check("list active flags", j["sessions"][0]["active"] is True and j["sessions"][1]["active"] is False)
-
-        # 11. active/recent counts: millisecond timestamps use the same windows
-        mdb2 = tmp / "running_ms.db"
-        now_ms = int(time.time() * 1000)
-        make_db(mdb2, SESSION_SCHEMA, [
-            ("ses_mnow", "MNow", "/d", "p", now_ms - 10000),      # 10s ago -> active + recent
-            ("ses_mstale", "MStale", "/d", "p", now_ms - 3600000),  # 1 h ago -> neither
-        ])
-        rc, out, err = run_cli(mdb2)
-        j = json.loads(out)
-        check("active ms window", j["active_count"] == 1)
-        check("recent ms window", j["recent_count"] == 1)
-        check("ms list = recent window", len(j["sessions"]) == 1 and j["sessions"][0]["id"] == "ses_mnow")
+        # 8. --pretty still valid JSON
+        pretty = tmp / "pretty.json"
+        write_state(pretty, [{"status": "working", "folder": "p", "workspace": "w", "title": "t"}])
+        rc, out, err = run_cli(pretty, ["--pretty"])
+        check("pretty parseable", rc == 0 and json.loads(out)["ok"])
 
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

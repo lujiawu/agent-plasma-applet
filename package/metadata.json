@@ -2,8 +2,8 @@
     "KPackageStructure": "Plasma/Applet",
     "KPlugin": {
         "Id": "org.kde.plasma.systemmonitor.agents",
-        "Name": "OpenCode Status",
-        "Description": "Shows the most recently updated OpenCode session from the local SQLite database",
+        "Name": "Agent Status",
+        "Description": "Shows the current status of herdr agents from the local state file",
         "Icon": "applications-development",
         "Version": "0.1.0",
         "Category": "System Information",
