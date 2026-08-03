@@ -7,7 +7,7 @@ for reviewing CLI/QML changes. Future enhancements are NOT covered here.
 ## 1. Overview
 
 A read-only KDE Plasma 6 applet that shows the **current status** of herdr
-agents from `~/.cache/herdr-state.json` (written atomically by herdr-bridge).
+agents from `~/.cache/agent-status.json` (written atomically by herdr-bridge).
 It never writes to, migrates, or copies the state file.
 
 ## 2. Architecture & Data Flow
@@ -16,7 +16,7 @@ It never writes to, migrates, or copies the state file.
 QML (main / Compact / Full)
    -> Plasma5Support.DataSource (engine: executable; fixed-path command)
       -> CLI: package/contents/code/opencode-status
-         -> ~/.cache/herdr-state.json (read-only)
+         -> ~/.cache/agent-status.json (read-only)
 ```
 
 **Iron rule:** QML MUST NOT read the state file (or anything else) directly.
@@ -44,7 +44,7 @@ opencode-status [--state-file PATH] [--watch] [--pretty]
 ```
 
 - `--state-file PATH`: explicit state file path (default `$HERDR_STATE_FILE`,
-  else `$XDG_CACHE_HOME/herdr-state.json`, else `~/.cache/herdr-state.json`).
+  else `$XDG_CACHE_HOME/agent-status.json`, else `~/.cache/agent-status.json`).
 - `--watch`: block (inotify on the parent directory) until the state file
   changes, then print once and exit. Default (no `--watch`) is a one-shot
   snapshot. `--watch` setup failure -> `watch_failed` (exit 2).
@@ -56,7 +56,7 @@ Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
 {
   "schema_version": 2,
   "ok": true,
-  "state_file": "/home/u/.cache/herdr-state.json",
+  "state_file": "/home/u/.cache/agent-status.json",
   "count": 2,
   "counts": {
     "working": 1, "blocked": 0, "done": 0, "idle": 0, "unknown": 1
@@ -89,8 +89,8 @@ Resolved in order; first existing file wins:
 
 1. `--state-file <path>` (explicit; missing -> `state_not_found`, exit 1)
 2. `$HERDR_STATE_FILE`
-3. `$XDG_CACHE_HOME/herdr-state.json`
-4. `~/.cache/herdr-state.json`
+3. `$XDG_CACHE_HOME/agent-status.json`
+4. `~/.cache/agent-status.json`
 
 ## 6. Read-Only Guarantees
 

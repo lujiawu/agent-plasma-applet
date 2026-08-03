@@ -1,7 +1,7 @@
-# herdr-state.json 只读格式约定
+# agent-status.json 只读格式约定
 
 `herdr-bridge` daemon（systemd user 服务）原子写入的 agent 状态文件，本 applet 的
-唯一数据源。路径：`~/.cache/herdr-state.json`（可用 `$HERDR_STATE_FILE` 覆盖，
+唯一数据源。路径：`~/.cache/agent-status.json`（可用 `$HERDR_STATE_FILE` 覆盖，
 CLI 通过 `--state-file` 传入）。
 
 ## 字段

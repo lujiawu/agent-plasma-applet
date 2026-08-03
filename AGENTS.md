@@ -15,13 +15,13 @@ KDE Plasma 6 Applet 改造工程：把空壳 `org.kde.plasma.systemmonitor.agent
 ## 目标架构
 
 ```
-QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~/.cache/herdr-state.json
+QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~/.cache/agent-status.json
 ```
 
 - `package/metadata.json`：Id 保持 `org.kde.plasma.systemmonitor.agents`，`X-Plasma-API-Minimum-Version: 6.0`，
   显示名 **Agent Status**。
 - `package/contents/code/opencode-status`：Python 标准库 CLI，只读
-  `herdr-state.json`（herdr-bridge 原子写入的 JSON 数组），输出 schema_version=2 协议。
+  `agent-status.json`（herdr-bridge 原子写入的 JSON 数组），输出 schema_version=2 协议。
   默认单次快照；`--watch` 用 inotify 监听**父目录**（原子替换安全），变化后输出一次并退出。
 - `package/contents/ui/main.qml` + `CompactRepresentation.qml` + `FullRepresentation.qml`：
   Plasma 6 `PlasmoidItem`，用 `Plasma5Support.DataSource`（`engine: "executable"`）
@@ -33,7 +33,7 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
 
 ## 铁律（违反即返工）
 
-- **QML 绝不直接读文件/SQLite**。数据流严格 `QML → CLI → herdr-state.json`。
+- **QML 绝不直接读文件/SQLite**。数据流严格 `QML → CLI → agent-status.json`。
 - CLI 只读：绝不写 state 文件、不创建/删除任何文件（测试临时文件除外）。
 - QML 调 CLI 走 `executable` 引擎，命令是**固定的 CLI 解析路径**（`cliCommand`），
   CLI 自解析 state 路径，命令串里**不含任何不可信输入**。
@@ -46,7 +46,7 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
   `~/.local/share/plasma/plasmoids/<id>` 本身——它既是源又是目标，工具会移动/吞掉
   源目录并锁死 shell cwd（`NotFound: FileSystem.access`）。必须用 `package/` 子目录
   作源。若 cwd 已锁死，先在新 shell `cd /tmp` 解锁。
-- 真实 state：`~/.cache/herdr-state.json`（herdr-bridge 原子写入，字段
+- 真实 state：`~/.cache/agent-status.json`（herdr-bridge 原子写入，字段
   `status ∈ working|blocked|done|idle|unknown`、`folder`、`workspace`、`title`）。
 - **inotify 监听父目录而非文件**：herdr-bridge 用 `os.replace` 原子替换，监听文件
   inode 在替换后失效；监听父目录可捕获 `MOVED_TO/CLOSE_WRITE/CREATE/DELETE`。
