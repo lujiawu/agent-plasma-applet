@@ -22,6 +22,7 @@ PlasmoidItem {
     property string tokenErrorMessage: ""
     property var tokens: []
     property real tokenWeekCny: 0
+    property real tokenDeepseekBalance: 0
 
     function statusColor(s) {
         switch (s) {
@@ -130,6 +131,7 @@ PlasmoidItem {
                 root.tokenErrorType = exitCode === 0 ? "empty_output" : "cli_error"
                 root.tokenErrorMessage = exitCode === 0 ? "token CLI produced no output" : "token CLI exited with code " + exitCode
                 root.tokens = []
+                root.tokenDeepseekBalance = 0
             } else {
                 try {
                     const json = JSON.parse(out)
@@ -137,9 +139,11 @@ PlasmoidItem {
                         root.tokenErrorType = json.error || "unknown"
                         root.tokenErrorMessage = json.message || "Unknown error"
                         root.tokens = []
+                        root.tokenDeepseekBalance = 0
                     } else {
                         root.tokens = json.tokens || []
                         root.tokenWeekCny = json.week_actual_cny_ds || 0
+                        root.tokenDeepseekBalance = json.deepseek_balance || 0
                         root.tokenErrorType = ""
                         root.tokenErrorMessage = ""
                     }
@@ -147,6 +151,7 @@ PlasmoidItem {
                     root.tokenErrorType = "invalid_json"
                     root.tokenErrorMessage = "Failed to parse token CLI output"
                     root.tokens = []
+                    root.tokenDeepseekBalance = 0
                 }
             }
         }

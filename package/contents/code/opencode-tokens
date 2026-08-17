@@ -162,7 +162,7 @@ def refresh_ds_balance():
         balance = float(data["balance_infos"][0]["total_balance"])
     except Exception:
         return
-    today = datetime.date.today().isoformat()
+    today = datetime.today().date().isoformat()
     lines = []
     if os.path.exists(log):
         try:
@@ -184,13 +184,15 @@ def refresh_ds_balance():
         pass
 
 
-def ds_week_actual_cny(path=DS_LOG):
+def ds_balance(path=DS_LOG):
     refresh_ds_balance()
     if not os.path.exists(path):
-        return 0.0
+        return 0.0, None
     today = datetime.today().date()
     monday = today - timedelta(days=today.weekday())
     total = 0.0
+    latest_date = None
+    latest_balance = None
     try:
         for line in open(path).read().splitlines():
             if not line.strip():
@@ -202,11 +204,18 @@ def ds_week_actual_cny(path=DS_LOG):
                 d = datetime.strptime(parts[0], "%Y-%m-%d").date()
             except Exception:
                 continue
+            try:
+                current = float(parts[2])
+            except ValueError:
+                continue
+            if latest_date is None or d > latest_date:
+                latest_date = d
+                latest_balance = current
             if monday <= d <= today:
-                total += float(parts[1]) - float(parts[2])
+                total += float(parts[1]) - current
     except OSError:
-        return 0.0
-    return round(total, 2)
+        return 0.0, None
+    return round(total, 2), latest_balance
 
 
 def build_matrix():
@@ -237,7 +246,12 @@ def build_matrix():
         "is_deepseek": "deepseek" in k.lower(),
     } for k, a in agg.items()]
     items.sort(key=lambda x: (-x["week_token"], x["provider"]))
-    return {"tokens": items, "week_actual_cny_ds": ds_week_actual_cny()}
+    week_actual_cny_ds, deepseek_balance = ds_balance()
+    return {
+        "tokens": items,
+        "week_actual_cny_ds": week_actual_cny_ds,
+        "deepseek_balance": deepseek_balance,
+    }
 
 
 def main():
@@ -252,6 +266,7 @@ def main():
         "ok": True,
         "tokens": matrix["tokens"],
         "week_actual_cny_ds": matrix["week_actual_cny_ds"],
+        "deepseek_balance": matrix["deepseek_balance"],
     })
     return 0
 
