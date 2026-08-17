@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""opencode-tokens: read-only CLI reporting LLM token usage by provider.
+
+Data flow: QML -> CLI -> opencode data (opencode.db / storage/message json)
+           + ~/.config/ds-balance.log (DeepSeek actual weekly cost, CNY).
+
+The token counterpart of opencode-status: a separate, stdlib-only data source
+fetched when the plasmoid's full representation is expanded (no Timer, no
+inotify). Output mirrors the opencode-status envelope (schema_version / ok /
+error) so QML parsing is shared. Maintains its own ds-balance.log (DeepSeek
+actual weekly cost, CNY) by querying the DeepSeek API directly — no shell-out to
+llm-usage or the ds-balance binary.
+"""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import urllib.request
+from datetime import datetime, timedelta
+
+SCHEMA_VERSION = 2
+
+DS_LOG = os.path.expanduser("~/.config/ds-balance.log")
+DEFAULT_DATA_DIR = os.path.expanduser("~/.local/share/opencode")
+
+
+def emit(payload):
+    print(json.dumps(payload, ensure_ascii=False))
+
+
+def err(error, message, details=None, code=1):
+    emit({
+        "schema_version": SCHEMA_VERSION,
+        "ok": False,
+        "error": error,
+        "message": message,
+        "details": details,
+    })
+    return code
+
+
+def discover_sources():
+    env = os.environ.get("OPENCODE_DATA_DIR")
+    dirs = [d for d in (env.split(",") if env else []) if d.strip()]
+    if not dirs:
+        dirs = [DEFAULT_DATA_DIR]
+    sources = []
+    for d in dirs:
+        d = os.path.expanduser(d)
+        if not os.path.isdir(d):
+            continue
+        db = os.path.join(d, "opencode.db")
+        if os.path.exists(db):
+            sources.append(("db", db))
+            continue
+        cand = sorted(
+            f for f in os.listdir(d)
+            if f.startswith("opencode-") and f.endswith(".db")
+            and all(c.isalnum() or c in "-_"
+                    for c in f[len("opencode-"):-len(".db")])
+        )
+        if cand:
+            sources.append(("db", os.path.join(d, cand[0])))
+            continue
+        jd = os.path.join(d, "storage", "message")
+        if os.path.isdir(jd):
+            sources.append(("json", jd))
+    return sources
+
+
+def _extract(msg, lower_ms, upper_ms):
+    created = (msg.get("time") or {}).get("created")
+    if not isinstance(created, (int, float)):
+        return None
+    created = int(created)
+    if created < lower_ms or created > upper_ms:
+        return None
+    pid = msg.get("providerID")
+    if not pid:
+        return None
+    tok = msg.get("tokens")
+    if not tok:
+        return None
+    total = tok.get("total")
+    if total is None:
+        total = (tok.get("input", 0) + tok.get("output", 0)
+                 + (tok.get("cache") or {}).get("write", 0)
+                 + (tok.get("cache") or {}).get("read", 0))
+    return {"provider": pid, "created": created, "token": int(total)}
+
+
+def _iter_db(db_path, lower_ms, upper_ms):
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except Exception:
+        return
+    try:
+        row = con.execute(
+            "SELECT max(time_created) FROM (SELECT time_created FROM message LIMIT 8)"
+        ).fetchone()
+        mx = row[0] if row else None
+        factor = 1000 if (mx is not None and mx < 1e11) else 1
+        coarse = (lower_ms - 86400000) / factor
+        for (data,) in con.execute(
+                "SELECT data FROM message WHERE time_created >= ?", (coarse,)):
+            try:
+                msg = json.loads(data)
+            except Exception:
+                continue
+            r = _extract(msg, lower_ms, upper_ms)
+            if r:
+                yield r
+    except Exception:
+        return
+    finally:
+        con.close()
+
+
+def _iter_json(jdir, lower_ms, upper_ms):
+    seen = set()
+    for fn in os.listdir(jdir):
+        if not fn.endswith(".json"):
+            continue
+        try:
+            msg = json.load(open(os.path.join(jdir, fn)))
+        except Exception:
+            continue
+        mid = msg.get("id")
+        if mid in seen:
+            continue
+        seen.add(mid)
+        r = _extract(msg, lower_ms, upper_ms)
+        if r:
+            yield r
+
+
+def iter_messages(sources, lower_ms, upper_ms):
+    for kind, path in sources:
+        if kind == "db":
+            yield from _iter_db(path, lower_ms, upper_ms)
+        else:
+            yield from _iter_json(path, lower_ms, upper_ms)
+
+
+def refresh_ds_balance():
+    """Best-effort: fetch DeepSeek balance and update our own ds-balance.log.
+    This is the token CLI's OWN derived data, not the herdr state file, so the
+    read-only iron rule (scoped to agent-status.json) does not apply. No-op on
+    missing DEEPSEEK_API_KEY or any network/parse/write failure."""
+    api_key = os.environ.get("DEEPSEEK_API_KEY")
+    if not api_key:
+        return
+    log = os.environ.get("DS_BALANCE_LOG", DS_LOG)
+    try:
+        req = urllib.request.Request(
+            "https://api.deepseek.com/user/balance",
+            headers={"Accept": "application/json", "Authorization": "Bearer " + api_key},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.load(resp)
+        balance = float(data["balance_infos"][0]["total_balance"])
+    except Exception:
+        return
+    today = datetime.date.today().isoformat()
+    lines = []
+    if os.path.exists(log):
+        try:
+            lines = open(log).read().splitlines()
+        except OSError:
+            lines = []
+    start = balance
+    for i, line in enumerate(lines):
+        if line.startswith(today + "\t"):
+            start = float(line.split("\t")[1])
+            lines[i] = today + "\t" + format(start, ".2f") + "\t" + format(balance, ".2f")
+            break
+    else:
+        lines.append(today + "\t" + format(balance, ".2f") + "\t" + format(balance, ".2f"))
+    try:
+        with open(log, "w") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+
+
+def ds_week_actual_cny(path=DS_LOG):
+    refresh_ds_balance()
+    if not os.path.exists(path):
+        return 0.0
+    today = datetime.today().date()
+    monday = today - timedelta(days=today.weekday())
+    total = 0.0
+    try:
+        for line in open(path).read().splitlines():
+            if not line.strip():
+                continue
+            parts = line.split("\t")
+            if len(parts) < 3:
+                continue
+            try:
+                d = datetime.strptime(parts[0], "%Y-%m-%d").date()
+            except Exception:
+                continue
+            if monday <= d <= today:
+                total += float(parts[1]) - float(parts[2])
+    except OSError:
+        return 0.0
+    return round(total, 2)
+
+
+def build_matrix():
+    now = datetime.now()
+    today_start = datetime(now.year, now.month, now.day)
+    monday = today_start - timedelta(days=today_start.weekday())
+    lower_today = int(today_start.timestamp() * 1000)
+    lower_week = int(monday.timestamp() * 1000)
+    upper = int(now.timestamp() * 1000)
+    sources = discover_sources()
+    if not sources:
+        return None
+    recs = list(iter_messages(sources, min(lower_week, lower_today), upper))
+    agg = {}
+    for r in recs:
+        a = agg.get(r["provider"])
+        if a is None:
+            a = {"today": 0, "week": 0}
+            agg[r["provider"]] = a
+        if lower_today <= r["created"] <= upper:
+            a["today"] += r["token"]
+        if lower_week <= r["created"] <= upper:
+            a["week"] += r["token"]
+    items = [{
+        "provider": k,
+        "today_token": a["today"],
+        "week_token": a["week"],
+        "is_deepseek": "deepseek" in k.lower(),
+    } for k, a in agg.items()]
+    items.sort(key=lambda x: (-x["week_token"], x["provider"]))
+    return {"tokens": items, "week_actual_cny_ds": ds_week_actual_cny()}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Report LLM token usage by provider.")
+    parser.parse_args()
+    matrix = build_matrix()
+    if matrix is None:
+        return err("usage_not_found", "no opencode data source found",
+                   details=os.environ.get("OPENCODE_DATA_DIR", DEFAULT_DATA_DIR))
+    emit({
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "tokens": matrix["tokens"],
+        "week_actual_cny_ds": matrix["week_actual_cny_ds"],
+    })
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

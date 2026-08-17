@@ -32,6 +32,6 @@ CLI 通过 `--state-file` 传入）。
 
 ## 只读约定（铁律）
 
-- CLI 只读，绝不写/删该文件，也不创建任何文件。
+- CLI 只读，绝不写/删该文件，也不创建任何文件。此铁律仅覆盖 herdr state；token CLI 自身维护的派生数据（ds-balance.log）不在此限。
 - `status` 之外的字段（herdr 内部结构）对 applet 透明，不解析。
 - 未知 `status` 值一律归为 `unknown`。

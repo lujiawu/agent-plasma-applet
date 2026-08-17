@@ -39,6 +39,63 @@ ColumnLayout {
         color: Kirigami.Theme.disabledTextColor
     }
 
+    // Token usage section (fetched on expand; see main.qml onExpandedChanged)
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: !root.loading && root.errorType === ""
+        PlasmaComponents.Label {
+            text: "Token 用量"
+            font.bold: true
+            Layout.fillWidth: true
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tokenErrorType !== ""
+            text: root.tokenErrorType === "usage_not_found" ? "无 opencode 用量数据" : (root.tokenErrorMessage || root.tokenErrorType)
+            color: Kirigami.Theme.negativeTextColor
+            wrapMode: Text.Wrap
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tokenErrorType === "" && root.tokens.length === 0
+            text: "本周无 token 用量"
+            color: Kirigami.Theme.disabledTextColor
+        }
+        ListView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Kirigami.Units.gridUnit * 6
+            visible: root.tokenErrorType === "" && root.tokens.length > 0
+            model: root.tokens
+            clip: true
+            spacing: Kirigami.Units.smallSpacing
+            delegate: RowLayout {
+                width: ListView.view.width
+                spacing: Kirigami.Units.smallSpacing
+                PlasmaComponents.Label {
+                    text: modelData.provider
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+                PlasmaComponents.Label {
+                    text: "今 " + root.formatTokens(modelData.today_token)
+                    horizontalAlignment: Text.AlignRight
+                    color: Kirigami.Theme.disabledTextColor
+                }
+                PlasmaComponents.Label {
+                    text: "周 " + root.formatTokens(modelData.week_token)
+                    horizontalAlignment: Text.AlignRight
+                    color: Kirigami.Theme.disabledTextColor
+                }
+            }
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tokenErrorType === "" && root.tokens.length > 0
+            text: "DeepSeek 实际周费 ¥" + root.tokenWeekCny.toFixed(2)
+            color: Kirigami.Theme.disabledTextColor
+        }
+    }
+
     PlasmaComponents.BusyIndicator {
         Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
         Layout.fillWidth: true

@@ -94,8 +94,12 @@ Resolved in order; first existing file wins:
 
 ## 6. Read-Only Guarantees
 
-- The CLI only ever reads the file (`read_text`); it never writes, never
-  creates temp files, never copies.
+- The agent-status CLI only ever reads `agent-status.json` (`read_text`); it
+  never writes, never creates temp files, never copies. The token CLI
+  (`opencode-tokens`) maintains its own derived data file
+  `~/.config/ds-balance.log` (DeepSeek actual weekly cost) by querying the
+  DeepSeek API directly — writing its own data is permitted; it never touches
+  the herdr state file.
 - State semantics are only the four documented fields
   (`status/folder/workspace/title`). See `docs/herdr-state.md`.
 

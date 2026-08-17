@@ -15,6 +15,13 @@ PlasmoidItem {
     property int totalCount: 0
 
     readonly property string cliCommand: Qt.resolvedUrl("../code/opencode-status").toString().replace("file://", "")
+    readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
+
+    property bool tokenLoading: false
+    property string tokenErrorType: ""
+    property string tokenErrorMessage: ""
+    property var tokens: []
+    property real tokenWeekCny: 0
 
     function statusColor(s) {
         switch (s) {
@@ -23,6 +30,13 @@ PlasmoidItem {
             case "done": return "#3498db"
             default: return "#95a5a6"
         }
+    }
+
+    function formatTokens(n) {
+        if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"
+        if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K"
+        return String(n)
     }
 
     // Initial snapshot (one-shot), then --watch blocks on inotify until the
@@ -101,6 +115,43 @@ PlasmoidItem {
         }
     }
 
+    // Token usage: a separate data source, fetched only when the full
+    // representation is expanded (no Timer, no inotify). One-shot per expand.
+    Plasma5Support.DataSource {
+        id: tokenCli
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (sourceName, data) {
+            tokenCli.disconnectSource(sourceName)
+            root.tokenLoading = false
+            const exitCode = data["exit code"]
+            const out = (data["stdout"] || "").trim()
+            if (exitCode !== 0 || out === "") {
+                root.tokenErrorType = exitCode === 0 ? "empty_output" : "cli_error"
+                root.tokenErrorMessage = exitCode === 0 ? "token CLI produced no output" : "token CLI exited with code " + exitCode
+                root.tokens = []
+            } else {
+                try {
+                    const json = JSON.parse(out)
+                    if (!json.ok) {
+                        root.tokenErrorType = json.error || "unknown"
+                        root.tokenErrorMessage = json.message || "Unknown error"
+                        root.tokens = []
+                    } else {
+                        root.tokens = json.tokens || []
+                        root.tokenWeekCny = json.week_actual_cny_ds || 0
+                        root.tokenErrorType = ""
+                        root.tokenErrorMessage = ""
+                    }
+                } catch (e) {
+                    root.tokenErrorType = "invalid_json"
+                    root.tokenErrorMessage = "Failed to parse token CLI output"
+                    root.tokens = []
+                }
+            }
+        }
+    }
+
     Timer {
         id: rearmTimer
         interval: 500
@@ -109,6 +160,16 @@ PlasmoidItem {
     }
 
     Component.onCompleted: refresh()
+
+    // Lazy fetch: connect token CLI on expand, disconnect on collapse.
+    onExpandedChanged: {
+        if (root.expanded) {
+            root.tokenLoading = true
+            tokenCli.connectSource(tokenCliCommand)
+        } else {
+            tokenCli.disconnectSource(tokenCliCommand)
+        }
+    }
 
     compactRepresentation: CompactRepresentation { }
     fullRepresentation: FullRepresentation { }

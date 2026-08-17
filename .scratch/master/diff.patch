@@ -1,0 +1,183 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 43b2d09..d895a10 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -55,3 +55,17 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
+ 
+ 完整改造规范（字段候选、错误类型、退出码、刷新规则）见仓库根的 `spec.md`。
+ 若 `spec.md` 不在，向用户索取，不要凭记忆补细节。
++
++## Agent skills
++
++### Issue tracker
++
++Issues 以本地 markdown 文件存于 `.scratch/<feature>/`。See `docs/agents/issue-tracker.md`.
++
++### Triage labels
++
++默认五角色标签（needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix）。See `docs/agents/triage-labels.md`.
++
++### Domain docs
++
++单上下文布局：根 `CONTEXT.md` + `docs/adr/`。See `docs/agents/domain.md`.
+diff --git a/package/contents/ui/FullRepresentation.qml b/package/contents/ui/FullRepresentation.qml
+index 7a6c955..c3571db 100644
+--- a/package/contents/ui/FullRepresentation.qml
++++ b/package/contents/ui/FullRepresentation.qml
+@@ -39,6 +39,63 @@ ColumnLayout {
+         color: Kirigami.Theme.disabledTextColor
+     }
+ 
++    // Token usage section (fetched on expand; see main.qml onExpandedChanged)
++    ColumnLayout {
++        Layout.fillWidth: true
++        visible: !root.loading && root.errorType === ""
++        PlasmaComponents.Label {
++            text: "Token 用量"
++            font.bold: true
++            Layout.fillWidth: true
++        }
++        PlasmaComponents.Label {
++            Layout.fillWidth: true
++            visible: root.tokenErrorType !== ""
++            text: root.tokenErrorType === "usage_not_found" ? "无 opencode 用量数据" : (root.tokenErrorMessage || root.tokenErrorType)
++            color: Kirigami.Theme.negativeTextColor
++            wrapMode: Text.Wrap
++        }
++        PlasmaComponents.Label {
++            Layout.fillWidth: true
++            visible: root.tokenErrorType === "" && root.tokens.length === 0
++            text: "本周无 token 用量"
++            color: Kirigami.Theme.disabledTextColor
++        }
++        ListView {
++            Layout.fillWidth: true
++            Layout.preferredHeight: Kirigami.Units.gridUnit * 6
++            visible: root.tokenErrorType === "" && root.tokens.length > 0
++            model: root.tokens
++            clip: true
++            spacing: Kirigami.Units.smallSpacing
++            delegate: RowLayout {
++                width: ListView.view.width
++                spacing: Kirigami.Units.smallSpacing
++                PlasmaComponents.Label {
++                    text: modelData.provider
++                    elide: Text.ElideRight
++                    Layout.fillWidth: true
++                }
++                PlasmaComponents.Label {
++                    text: "今 " + root.formatTokens(modelData.today_token)
++                    horizontalAlignment: Text.AlignRight
++                    color: Kirigami.Theme.disabledTextColor
++                }
++                PlasmaComponents.Label {
++                    text: "周 " + root.formatTokens(modelData.week_token)
++                    horizontalAlignment: Text.AlignRight
++                    color: Kirigami.Theme.disabledTextColor
++                }
++            }
++        }
++        PlasmaComponents.Label {
++            Layout.fillWidth: true
++            visible: root.tokenErrorType === "" && root.tokens.length > 0
++            text: "DeepSeek 实际周费 ¥" + root.tokenWeekCny.toFixed(2)
++            color: Kirigami.Theme.disabledTextColor
++        }
++    }
++
+     PlasmaComponents.BusyIndicator {
+         Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+         Layout.fillWidth: true
+diff --git a/package/contents/ui/main.qml b/package/contents/ui/main.qml
+index 4202f1f..241be29 100644
+--- a/package/contents/ui/main.qml
++++ b/package/contents/ui/main.qml
+@@ -15,6 +15,13 @@ PlasmoidItem {
+     property int totalCount: 0
+ 
+     readonly property string cliCommand: Qt.resolvedUrl("../code/opencode-status").toString().replace("file://", "")
++    readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
++
++    property bool tokenLoading: false
++    property string tokenErrorType: ""
++    property string tokenErrorMessage: ""
++    property var tokens: []
++    property real tokenWeekCny: 0
+ 
+     function statusColor(s) {
+         switch (s) {
+@@ -25,6 +32,13 @@ PlasmoidItem {
+         }
+     }
+ 
++    function formatTokens(n) {
++        if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"
++        if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"
++        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K"
++        return String(n)
++    }
++
+     // Initial snapshot (one-shot), then --watch blocks on inotify until the
+     // state file changes; onNewData re-arms the watch -> event-driven, no polling.
+     function refresh() {
+@@ -101,6 +115,43 @@ PlasmoidItem {
+         }
+     }
+ 
++    // Token usage: a separate data source, fetched only when the full
++    // representation is expanded (no Timer, no inotify). One-shot per expand.
++    Plasma5Support.DataSource {
++        id: tokenCli
++        engine: "executable"
++        connectedSources: []
++        onNewData: function (sourceName, data) {
++            tokenCli.disconnectSource(sourceName)
++            root.tokenLoading = false
++            const exitCode = data["exit code"]
++            const out = (data["stdout"] || "").trim()
++            if (exitCode !== 0 || out === "") {
++                root.tokenErrorType = exitCode === 0 ? "empty_output" : "cli_error"
++                root.tokenErrorMessage = exitCode === 0 ? "token CLI produced no output" : "token CLI exited with code " + exitCode
++                root.tokens = []
++            } else {
++                try {
++                    const json = JSON.parse(out)
++                    if (!json.ok) {
++                        root.tokenErrorType = json.error || "unknown"
++                        root.tokenErrorMessage = json.message || "Unknown error"
++                        root.tokens = []
++                    } else {
++                        root.tokens = json.tokens || []
++                        root.tokenWeekCny = json.week_actual_cny_ds || 0
++                        root.tokenErrorType = ""
++                        root.tokenErrorMessage = ""
++                    }
++                } catch (e) {
++                    root.tokenErrorType = "invalid_json"
++                    root.tokenErrorMessage = "Failed to parse token CLI output"
++                    root.tokens = []
++                }
++            }
++        }
++    }
++
+     Timer {
+         id: rearmTimer
+         interval: 500
+@@ -110,6 +161,16 @@ PlasmoidItem {
+ 
+     Component.onCompleted: refresh()
+ 
++    // Lazy fetch: connect token CLI on expand, disconnect on collapse.
++    onExpandedChanged: {
++        if (root.expanded) {
++            root.tokenLoading = true
++            tokenCli.connectSource(tokenCliCommand)
++        } else {
++            tokenCli.disconnectSource(tokenCliCommand)
++        }
++    }
++
+     compactRepresentation: CompactRepresentation { }
+     fullRepresentation: FullRepresentation { }
+ }

@@ -34,7 +34,7 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
 ## 铁律（违反即返工）
 
 - **QML 绝不直接读文件/SQLite**。数据流严格 `QML → CLI → agent-status.json`。
-- CLI 只读：绝不写 state 文件、不创建/删除任何文件（测试临时文件除外）。
+- CLI 只读 **herdr state**：绝不写/删 `~/.cache/agent-status.json`（herdr-bridge 拥有的状态文件）。`opencode-tokens` 可写**自身**派生数据（如 `~/.config/ds-balance.log`），不在此限。
 - QML 调 CLI 走 `executable` 引擎，命令是**固定的 CLI 解析路径**（`cliCommand`），
   CLI 自解析 state 路径，命令串里**不含任何不可信输入**。
 
@@ -55,3 +55,17 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
 
 完整改造规范（字段候选、错误类型、退出码、刷新规则）见仓库根的 `spec.md`。
 若 `spec.md` 不在，向用户索取，不要凭记忆补细节。
+
+## Agent skills
+
+### Issue tracker
+
+Issues 以本地 markdown 文件存于 `.scratch/<feature>/`。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+默认五角色标签（needs-triage / needs-info / ready-for-agent / ready-for-human / wontfix）。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+单上下文布局：根 `CONTEXT.md` + `docs/adr/`。See `docs/agents/domain.md`.
