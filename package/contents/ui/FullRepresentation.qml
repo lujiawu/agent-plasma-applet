@@ -8,9 +8,7 @@ ColumnLayout {
     anchors.fill: parent
     anchors.margins: Kirigami.Units.largeSpacing
     Layout.minimumWidth: Kirigami.Units.gridUnit * 18
-    Layout.minimumHeight: Kirigami.Units.gridUnit * 12
     Layout.preferredWidth: Kirigami.Units.gridUnit * 22
-    Layout.preferredHeight: Kirigami.Units.gridUnit * 14
     spacing: Kirigami.Units.smallSpacing
 
     RowLayout {
@@ -75,7 +73,7 @@ ColumnLayout {
 
     ListView {
         Layout.fillWidth: true
-        Layout.fillHeight: true
+        Layout.preferredHeight: Math.max(1, root.agents.length) * Kirigami.Units.gridUnit * 2
         visible: !root.loading && root.errorType === "" && root.dataAvailable
         model: root.agents
         clip: true
@@ -173,17 +171,47 @@ ColumnLayout {
                 }
             }
         }
+        // OpenCode plan usage (weekly / monthly percentages), shown at the
+        // bottom of the token section. Event-driven: fetched on expand only.
         PlasmaComponents.Label {
             Layout.fillWidth: true
-            visible: !root.tokenLoading && root.tokenErrorType === "" && (root.tokens.length > 0 || root.tokenWeekCny > 0)
-            text: "DeepSeek 实际周费 ¥" + root.tokenWeekCny.toFixed(2)
-            color: Kirigami.Theme.textColor
+            visible: !root.usageLoading && root.usageErrorType !== ""
+            text: root.usageErrorType === "bb_browser_not_found" ? "未安装 bb-browser" : (root.usageErrorMessage || root.usageErrorType)
+            color: Kirigami.Theme.negativeTextColor
+            wrapMode: Text.Wrap
         }
         PlasmaComponents.Label {
             Layout.fillWidth: true
-            visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokenDeepseekBalance > 0
-            text: "DeepSeek 剩余额度 ¥" + root.tokenDeepseekBalance.toFixed(2)
+            visible: !root.usageLoading && root.usageErrorType === "" && root.usageWeekPercent >= 0
+            text: "OpenCode 用量"
             color: Kirigami.Theme.disabledTextColor
+            font.bold: true
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.usageLoading && root.usageErrorType === ""
+            PlasmaComponents.Label {
+                text: "周 " + (root.usageWeekStatus === "ok" ? root.usageWeekPercent + "%" : "N/A")
+                Layout.fillWidth: true
+            }
+            PlasmaComponents.Label {
+                text: root.usageWeekResetsAt ? "重置 " + root.usageWeekResetsAt.replace("T", " ").slice(0, 16) : ""
+                horizontalAlignment: Text.AlignRight
+                color: Kirigami.Theme.disabledTextColor
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.usageLoading && root.usageErrorType === ""
+            PlasmaComponents.Label {
+                text: "月 " + (root.usageMonthStatus === "ok" ? root.usageMonthPercent + "%" : "N/A")
+                Layout.fillWidth: true
+            }
+            PlasmaComponents.Label {
+                text: root.usageMonthResetsAt ? "重置 " + root.usageMonthResetsAt.replace("T", " ").slice(0, 16) : ""
+                horizontalAlignment: Text.AlignRight
+                color: Kirigami.Theme.disabledTextColor
+            }
         }
     }
 }

@@ -246,7 +246,9 @@ def build_matrix():
         "is_deepseek": "deepseek" in k.lower(),
     } for k, a in agg.items()]
     items.sort(key=lambda x: (-x["week_token"], x["provider"]))
-    week_actual_cny_ds, deepseek_balance = ds_balance()
+    # ponytail: DeepSeek 临时禁用（暂不订购）。恢复：删下面一行、取消再下一行注释。
+    week_actual_cny_ds, deepseek_balance = 0, None
+    # week_actual_cny_ds, deepseek_balance = ds_balance()
     return {
         "tokens": items,
         "week_actual_cny_ds": week_actual_cny_ds,

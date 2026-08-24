@@ -16,6 +16,7 @@ PlasmoidItem {
 
     readonly property string cliCommand: Qt.resolvedUrl("../code/opencode-status").toString().replace("file://", "")
     readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
+    readonly property string usageCliCommand: Qt.resolvedUrl("../code/opencode-usage").toString().replace("file://", "")
 
     property bool tokenLoading: false
     property string tokenErrorType: ""
@@ -23,6 +24,16 @@ PlasmoidItem {
     property var tokens: []
     property real tokenWeekCny: 0
     property real tokenDeepseekBalance: 0
+
+    property bool usageLoading: false
+    property string usageErrorType: ""
+    property string usageErrorMessage: ""
+    property real usageWeekPercent: 0
+    property string usageWeekResetsAt: ""
+    property string usageWeekStatus: ""
+    property real usageMonthPercent: 0
+    property string usageMonthResetsAt: ""
+    property string usageMonthStatus: ""
 
     function statusColor(s) {
         switch (s) {
@@ -157,6 +168,50 @@ PlasmoidItem {
         }
     }
 
+    // OpenCode plan usage: a separate data source, fetched only when the full
+    // representation is expanded (no Timer, no inotify). One-shot per expand.
+    Plasma5Support.DataSource {
+        id: usageCli
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (sourceName, data) {
+            usageCli.disconnectSource(sourceName)
+            root.usageLoading = false
+            const exitCode = data["exit code"]
+            const out = (data["stdout"] || "").trim()
+            if (exitCode !== 0 || out === "") {
+                root.usageErrorType = exitCode === 0 ? "empty_output" : "cli_error"
+                root.usageErrorMessage = exitCode === 0 ? "usage CLI produced no output" : "usage CLI exited with code " + exitCode
+                root.usageWeekPercent = 0
+                root.usageMonthPercent = 0
+            } else {
+                try {
+                    const json = JSON.parse(out)
+                    if (!json.ok) {
+                        root.usageErrorType = json.error || "unknown"
+                        root.usageErrorMessage = json.message || "Unknown error"
+                        root.usageWeekPercent = 0
+                        root.usageMonthPercent = 0
+                    } else {
+                        root.usageWeekPercent = json.weekly ? json.weekly.usagePercent || 0 : 0
+                        root.usageWeekResetsAt = json.weekly ? json.weekly.resetsAt || "" : ""
+                        root.usageWeekStatus = json.weekly ? json.weekly.status || "" : ""
+                        root.usageMonthPercent = json.monthly ? json.monthly.usagePercent || 0 : 0
+                        root.usageMonthResetsAt = json.monthly ? json.monthly.resetsAt || "" : ""
+                        root.usageMonthStatus = json.monthly ? json.monthly.status || "" : ""
+                        root.usageErrorType = ""
+                        root.usageErrorMessage = ""
+                    }
+                } catch (e) {
+                    root.usageErrorType = "invalid_json"
+                    root.usageErrorMessage = "Failed to parse usage CLI output"
+                    root.usageWeekPercent = 0
+                    root.usageMonthPercent = 0
+                }
+            }
+        }
+    }
+
     Timer {
         id: rearmTimer
         interval: 500
@@ -166,13 +221,16 @@ PlasmoidItem {
 
     Component.onCompleted: refresh()
 
-    // Lazy fetch: connect token CLI on expand, disconnect on collapse.
+    // Lazy fetch: connect token/usage CLIs on expand, disconnect on collapse.
     onExpandedChanged: {
         if (root.expanded) {
             root.tokenLoading = true
             tokenCli.connectSource(tokenCliCommand)
+            root.usageLoading = true
+            usageCli.connectSource(usageCliCommand)
         } else {
             tokenCli.disconnectSource(tokenCliCommand)
+            usageCli.disconnectSource(usageCliCommand)
         }
     }
 

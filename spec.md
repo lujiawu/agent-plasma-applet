@@ -160,10 +160,13 @@ Resolved in order; first existing file wins:
 the same as the target dir. Always install from `package/`:
 
 ```bash
-cd /tmp && bash scripts/install.sh
+bash /home/lujiawu/scripts/org.kde.plasma.systemmonitor.agents/scripts/install.sh
 ```
 
-`scripts/install.sh` runs `--upgrade` then falls back to `--install`.
+`install.sh` resolves all paths from `BASH_SOURCE` and never `cd`s into the
+package or target dir, so `cd /tmp` is unnecessary (and breaks the relative
+`scripts/install.sh` path). It runs `--upgrade`, falling back to `--install`.
+Only `cd /tmp` first if a prior `kpackagetool6` run locked your shell's cwd.
 
 ## 11. Testing Constraint
 

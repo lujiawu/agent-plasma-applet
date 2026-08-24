@@ -45,7 +45,10 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
 - **禁止原地安装**：`kpackagetool6 --install` 的源路径**不能**是
   `~/.local/share/plasma/plasmoids/<id>` 本身——它既是源又是目标，工具会移动/吞掉
   源目录并锁死 shell cwd（`NotFound: FileSystem.access`）。必须用 `package/` 子目录
-  作源。若 cwd 已锁死，先在新 shell `cd /tmp` 解锁。
+  作源。正确更新命令（绝对路径，无需 `cd /tmp`）：
+  `bash /home/lujiawu/scripts/org.kde.plasma.systemmonitor.agents/scripts/install.sh`
+  （`install.sh` 用 `BASH_SOURCE` 解析路径，从不 `cd` 进源/目标目录，故 `cd /tmp`
+  多余且会破坏相对路径）。仅当 cwd 已锁死时，先在新 shell `cd /tmp` 解锁。
 - 真实 state：`~/.cache/agent-status.json`（herdr-bridge 原子写入，字段
   `status ∈ working|blocked|done|idle|unknown`、`folder`、`workspace`、`title`）。
 - **inotify 监听父目录而非文件**：herdr-bridge 用 `os.replace` 原子替换，监听文件

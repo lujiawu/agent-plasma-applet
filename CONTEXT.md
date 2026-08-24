@@ -43,3 +43,11 @@ _Avoid_: cost
 **ds-balance.log**:
 token CLI 自身维护的派生数据文件（默认 `~/.config/ds-balance.log`），记录 DeepSeek 每日起始/当前余额，自然周逐日求和得实际周费。
 _Avoid_: state file
+
+**OpenCode usage**:
+opencode 订阅/计划用量，由 `bb-browser site opencode/usage` 提供，分 `rolling` / `weekly` / `monthly` 三窗口（各含 `usagePercent` / `resetsAt` / `status`）。本 applet 仅展示 `weekly` / `monthly` 的 `usagePercent`。
+_Avoid_: token
+
+**bb-browser**:
+获取 OpenCode usage 的 CLI，固定路径 `~/.npm-global/bin/bb-browser`；由 `opencode-usage` 子进程调用。
+_Avoid_: browser

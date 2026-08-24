@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""opencode-usage: read-only CLI reporting opencode plan usage.
+
+Data flow: QML -> CLI -> bb-browser site opencode/usage
+The CLI shells out to bb-browser (the only way to reach opencode's plan
+usage) and re-emits a subset of its JSON in the shared envelope
+(schema_version / ok / error) so QML parsing matches opencode-status /
+opencode-tokens. Only weekly and monthly windows are surfaced; rolling is
+dropped as the plasmoid shows just the two percentages.
+"""
+import json
+import os
+import subprocess
+import sys
+
+SCHEMA_VERSION = 2
+
+BB_BROWSER = "/home/lujiawu/.npm-global/bin/bb-browser"
+
+
+def emit(payload):
+    print(json.dumps(payload, ensure_ascii=False))
+
+
+def err(error, message, details=None, code=1):
+    emit({
+        "schema_version": SCHEMA_VERSION,
+        "ok": False,
+        "error": error,
+        "message": message,
+        "details": details,
+    })
+    return code
+
+
+def find_bb_browser():
+    if os.path.exists(BB_BROWSER):
+        return BB_BROWSER
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        cand = os.path.join(d, "bb-browser")
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+def window(obj):
+    if not isinstance(obj, dict):
+        return None
+    return {
+        "label": obj.get("label", ""),
+        "usagePercent": obj.get("usagePercent"),
+        "resetsAt": obj.get("resetsAt", ""),
+        "status": obj.get("status", ""),
+    }
+
+
+def main():
+    bb = find_bb_browser()
+    if not bb:
+        return err("bb_browser_not_found",
+                   "bb-browser not found", details=BB_BROWSER)
+    try:
+        proc = subprocess.run(
+            [bb, "site", "opencode/usage"],
+            capture_output=True, text=True, timeout=20,
+        )
+    except Exception as e:
+        return err("cli_error", "failed to run bb-browser", details=str(e))
+    if proc.returncode != 0:
+        return err("cli_error", "bb-browser exited non-zero",
+                   details=proc.stderr.strip() or proc.stdout.strip())
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        return err("invalid_json", "bb-browser output is not valid JSON",
+                   details=str(e))
+    weekly = window(data.get("weekly"))
+    monthly = window(data.get("monthly"))
+    if weekly is None or monthly is None:
+        return err("invalid_json", "usage payload missing weekly/monthly window")
+    emit({
+        "schema_version": SCHEMA_VERSION,
+        "ok": True,
+        "workspace": data.get("workspace", ""),
+        "weekly": weekly,
+        "monthly": monthly,
+    })
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
