@@ -15,33 +15,34 @@ KDE Plasma 6 Applet 改造工程：把空壳 `org.kde.plasma.systemmonitor.agent
 ## 目标架构
 
 ```
-QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~/.cache/agent-status.json
+QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  herdr socket API
 ```
 
 - `package/metadata.json`：Id 保持 `org.kde.plasma.systemmonitor.agents`，`X-Plasma-API-Minimum-Version: 6.0`，
   显示名 **Agent Status**。
 - `package/contents/code/opencode-status`：Python 标准库 CLI，只读
-  `agent-status.json`（herdr-bridge 原子写入的 JSON 数组），输出 schema_version=2 协议。
-  默认单次快照；`--watch` 用 inotify 监听**父目录**（原子替换安全），变化后输出一次并退出。
+  **herdr socket API**（`HERDR_SOCKET_PATH`，默认 `~/.config/herdr/herdr.sock`），输出 schema_version=2 协议。
+  默认单次快照（`session.snapshot`）；`--watch` 用 `events.subscribe` 订阅
+  `pane.agent_status_changed` + `pane.created`/`pane.closed`，收到事件后输出一次并退出。
 - `package/contents/ui/main.qml` + `CompactRepresentation.qml` + `FullRepresentation.qml`：
   Plasma 6 `PlasmoidItem`，用 `Plasma5Support.DataSource`（`engine: "executable"`）
   调 CLI。首次 `refresh()`（快照）→ `--watch` 阻塞等变化 → `onNewData` 后 500ms 重连，
   **事件驱动，无定时轮询**。Plasma 6 没有 `Process` QML 类型，`executable` 引擎是唯一
   原生跑外部命令的途径。
-- `docs/herdr-state.md`：已探明的 herdr state 字段（`status/folder/workspace/title`）
+- `docs/herdr-state.md`：已探明的 herdr agent 字段（`status/folder/workspace/title`）
   与只读约定。
 
 ## 铁律（违反即返工）
 
-- **QML 绝不直接读文件/SQLite**。数据流严格 `QML → CLI → agent-status.json`。
-- CLI 只读 **herdr state**：绝不写/删 `~/.cache/agent-status.json`（herdr-bridge 拥有的状态文件）。`opencode-tokens` 可写**自身**派生数据（如 `~/.config/ds-balance.log`），不在此限。
+- **QML 绝不直接读文件/SQLite**。数据流严格 `QML → CLI → herdr socket API`。
+- CLI 只读 **herdr 状态**：绝不写/删任何 herdr 文件或 socket。`opencode-tokens` 可写**自身**派生数据（如 `~/.config/ds-balance.log`），不在此限。
 - QML 调 CLI 走 `executable` 引擎，命令是**固定的 CLI 解析路径**（`cliCommand`），
-  CLI 自解析 state 路径，命令串里**不含任何不可信输入**。
+  CLI 自解析 socket 路径，命令串里**不含任何不可信输入**。
 
 ## 本机环境约束（踩坑记录）
 
 - `plasmoidviewer` 未安装，`pytest` 未安装。验证 CLI 用
-  `python3 package/contents/code/opencode-status --pretty` 直连真实 state 文件。
+  `python3 package/contents/code/opencode-status --pretty` 直连真实 herdr socket。
 - **禁止原地安装**：`kpackagetool6 --install` 的源路径**不能**是
   `~/.local/share/plasma/plasmoids/<id>` 本身——它既是源又是目标，工具会移动/吞掉
   源目录并锁死 shell cwd（`NotFound: FileSystem.access`）。必须用 `package/` 子目录
@@ -49,10 +50,12 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  ~
   `bash /home/lujiawu/scripts/org.kde.plasma.systemmonitor.agents/scripts/install.sh`
   （`install.sh` 用 `BASH_SOURCE` 解析路径，从不 `cd` 进源/目标目录，故 `cd /tmp`
   多余且会破坏相对路径）。仅当 cwd 已锁死时，先在新 shell `cd /tmp` 解锁。
-- 真实 state：`~/.cache/agent-status.json`（herdr-bridge 原子写入，字段
-  `status ∈ working|blocked|done|idle|unknown`、`folder`、`workspace`、`title`）。
-- **inotify 监听父目录而非文件**：herdr-bridge 用 `os.replace` 原子替换，监听文件
-  inode 在替换后失效；监听父目录可捕获 `MOVED_TO/CLOSE_WRITE/CREATE/DELETE`。
+- herdr socket：`~/.config/herdr/herdr.sock`（`HERDR_SOCKET_PATH` 环境变量）。
+  每个 RPC 请求用**新连接**（一次性请求-响应）；`events.subscribe` 例外——返回
+  `subscription_started` 后保持连接，事件实时推送（有 `id` 是响应，有 `event` 是事件）。
+- agent 字段映射（herdr snapshot → CLI 输出）：`status` ← `agent_status`、
+  `folder` ← `cwd`、`workspace` ← workspace `label`、`title` ← `terminal_title_stripped`
+  （去掉 `OC | ` 前缀）。
 
 ## 需求来源
 

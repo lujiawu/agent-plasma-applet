@@ -7,8 +7,9 @@ for reviewing CLI/QML changes. Future enhancements are NOT covered here.
 ## 1. Overview
 
 A read-only KDE Plasma 6 applet that shows the **current status** of herdr
-agents from `~/.cache/agent-status.json` (written atomically by herdr-bridge).
-It never writes to, migrates, or copies the state file.
+agents from the **herdr socket API** (`HERDR_SOCKET_PATH`, default
+`~/.config/herdr/herdr.sock`). It never writes to, migrates, or copies any
+herdr file or socket.
 
 ## 2. Architecture & Data Flow
 
@@ -16,11 +17,11 @@ It never writes to, migrates, or copies the state file.
 QML (main / Compact / Full)
    -> Plasma5Support.DataSource (engine: executable; fixed-path command)
       -> CLI: package/contents/code/opencode-status
-         -> ~/.cache/agent-status.json (read-only)
+         -> herdr socket API (session.snapshot + events.subscribe)
 ```
 
-**Iron rule:** QML MUST NOT read the state file (or anything else) directly.
-The only component allowed to touch the file is the CLI.
+**Iron rule:** QML MUST NOT read any file or socket directly. The only
+component allowed to touch herdr state is the CLI.
 
 ## 3. Package Structure
 
@@ -40,15 +41,16 @@ The only component allowed to touch the file is the CLI.
 Invocation:
 
 ```
-opencode-status [--state-file PATH] [--watch] [--pretty]
+opencode-status [--watch] [--pretty]
 ```
 
-- `--state-file PATH`: explicit state file path (default `$HERDR_STATE_FILE`,
-  else `$XDG_CACHE_HOME/agent-status.json`, else `~/.cache/agent-status.json`).
-- `--watch`: block (inotify on the parent directory) until the state file
-  changes, then print once and exit. Default (no `--watch`) is a one-shot
+- `--watch`: subscribe to `pane.agent_status_changed` + `pane.created`/
+  `pane.closed` via `events.subscribe` on the herdr socket, block until an
+  event arrives, then print once and exit. Default (no `--watch`) is a one-shot
   snapshot. `--watch` setup failure -> `watch_failed` (exit 2).
 - `--pretty`: pretty-print JSON (human inspection only; QML uses compact).
+
+Socket path: `$HERDR_SOCKET_PATH`, else `~/.config/herdr/herdr.sock`.
 
 Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
 
@@ -56,7 +58,7 @@ Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
 {
   "schema_version": 2,
   "ok": true,
-  "state_file": "/home/u/.cache/agent-status.json",
+  "source": "herdr",
   "count": 2,
   "counts": {
     "working": 1, "blocked": 0, "done": 0, "idle": 0, "unknown": 1
@@ -64,42 +66,42 @@ Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
   "agents": [
     {
       "status": "working",
-      "folder": "c-iot-server",
-      "workspace": "w1E",
-      "title": "✅ c-iot-server"
+      "folder": "/home/u/gitlab/c-iot-server",
+      "workspace": "c-iot-server",
+      "title": "完善设备心跳与 OTA 状态处理"
     }
   ],
   "queried_at": "2026-08-03T07:36:36.946831+00:00",
   // on failure:
-  "error": "state_not_found",
+  "error": "herdr_unreachable",
   "message": "…",
   "details": "…"
 }
 ```
 
 - `counts` always contains all five keys (`working|blocked|done|idle|unknown`).
-- Unknown/absent `status` values are bucketed into `unknown`. Non-dict array
-  items are skipped. Empty `folder/workspace/title` are kept as empty strings.
-- The array order is preserved from the state file (already sorted by
-  herdr-bridge by `workspace, folder`).
+- Unknown/absent `status` values are bucketed into `unknown`. Panes without an
+  `agent` field are skipped. Empty `folder/workspace/title` are kept as empty
+  strings.
+- Field mapping (herdr snapshot -> CLI output): `status` <- `agent_status`,
+  `folder` <- `cwd`, `workspace` <- workspace `label`, `title` <-
+  `terminal_title_stripped` (with `OC | ` prefix stripped).
 
-## 5. State File Location Priority
+## 5. Socket Path Priority
 
-Resolved in order; first existing file wins:
+Resolved in order:
 
-1. `--state-file <path>` (explicit; missing -> `state_not_found`, exit 1)
-2. `$HERDR_STATE_FILE`
-3. `$XDG_CACHE_HOME/agent-status.json`
-4. `~/.cache/agent-status.json`
+1. `$HERDR_SOCKET_PATH`
+2. `~/.config/herdr/herdr.sock`
 
 ## 6. Read-Only Guarantees
 
-- The agent-status CLI only ever reads `agent-status.json` (`read_text`); it
-  never writes, never creates temp files, never copies. The token CLI
-  (`opencode-tokens`) maintains its own derived data file
-  `~/.config/ds-balance.log` (DeepSeek actual weekly cost) by querying the
-  DeepSeek API directly — writing its own data is permitted; it never touches
-  the herdr state file.
+- The agent-status CLI only ever reads herdr state via the socket API
+  (`session.snapshot` / `events.subscribe`); it never writes, never creates
+  temp files, never copies. The token CLI (`opencode-tokens`) maintains its own
+  derived data file `~/.config/ds-balance.log` (DeepSeek actual weekly cost) by
+  querying the DeepSeek API directly — writing its own data is permitted; it
+  never touches herdr state.
 - State semantics are only the four documented fields
   (`status/folder/workspace/title`). See `docs/herdr-state.md`.
 
@@ -107,10 +109,9 @@ Resolved in order; first existing file wins:
 
 | error              | exit | trigger                                          |
 | ------------------ | ---- | ------------------------------------------------ |
-| `state_not_found`  | 1    | state file missing                               |
-| `state_unreadable` | 2    | read error (OSError)                             |
-| `invalid_json`     | 2    | file is not valid JSON, or root is not an array  |
-| `watch_failed`     | 2    | inotify init / add_watch failed (dir missing)    |
+| `herdr_unreachable`| 2    | socket connect / RPC failed (herdr not running)  |
+| `herdr_error`      | 2    | herdr API returned an error response             |
+| `watch_failed`     | 2    | events.subscribe setup failed                    |
 
 ## 8. QML Contract
 
@@ -125,13 +126,13 @@ Resolved in order; first existing file wins:
   2. `onNewData`: `disconnectSource`, parse `data["stdout"]`/`data["exit code"]`,
      update state, then start a single-shot 500ms `rearmTimer`.
   3. `rearmTimer` -> `watch()`: `cli.connectSource(cliCommand + " --watch")`;
-     the CLI blocks on inotify until the state file changes, then prints and
-     exits; the next `onNewData` repeats the cycle.
-  - The 500ms debounce prevents a tight spawn loop if `--watch` exits
-    immediately with an error (e.g. state-file directory missing).
-  - The executable engine takes a shell command STRING; this is safe because
-    the command is a fixed path and the CLI self-resolves the state file — no
-    untrusted data enters the command.
+     the CLI subscribes to herdr events until an agent status changes, then
+     prints and exits; the next `onNewData` repeats the cycle.
+- The 500ms debounce prevents a tight spawn loop if `--watch` exits
+     immediately with an error (e.g. herdr not running).
+   - The executable engine takes a shell command STRING; this is safe because
+     the command is a fixed path and the CLI self-resolves the socket path — no
+     untrusted data enters the command.
 - Four states:
   - **loading**: `BusyIndicator` visible; compact icon shows `view-refresh`.
   - **success**: `dataAvailable` (`agents.length > 0`) -> count row
@@ -146,13 +147,15 @@ Resolved in order; first existing file wins:
 
 ## 9. CLI Invariants
 
-- Stateless and single-shot per invocation. `--watch` adds an inotify block
-  before reading.
-- Listening on the **parent directory** (not the file inode) is required:
-  herdr-bridge writes atomically via `os.replace`, which invalidates the file
-  inode.
-- Watch mask: `IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE |
-  IN_CREATE`, filtered to the target basename.
+- Stateless and single-shot per invocation. `--watch` adds an
+  `events.subscribe` block before reading.
+- Each RPC request uses a **new socket connection** (one-shot request-response).
+  `events.subscribe` is the exception: it returns `subscription_started` and
+  keeps the connection open, pushing events in real time (a message with `id`
+  is a response; a message with `event` is an event push).
+- `--watch` subscribes to `pane.agent_status_changed` for every current pane,
+  plus `pane.created`/`pane.closed` to catch pane additions/removals. Any event
+  triggers a fresh snapshot.
 
 ## 10. Install Constraint
 
@@ -171,7 +174,7 @@ Only `cd /tmp` first if a prior `kpackagetool6` run locked your shell's cwd.
 ## 11. Testing Constraint
 
 `pytest` is NOT installed on this host. Tests are hand-written
-(`tests/test_status_cli.py`) using `subprocess` + temp-file fixtures. They MUST
-never touch the real herdr state file — only temp copies / synthetic files.
-The `--watch` test writes via tmp+`os.replace` to mirror herdr-bridge's atomic
-write.
+(`tests/test_status_cli.py`) using `subprocess` + a mock herdr socket server.
+They MUST never touch the real herdr socket — only the mock server in a temp
+dir. The `--watch` test verifies the CLI blocks, then fires on a pushed
+`pane.agent_status_changed` event.

@@ -21,7 +21,7 @@ PlasmaComponents.ToolButton {
 
     PlasmaComponents.ToolTip {
         text: root.totalCount > 0
-              ? "working " + (root.counts.working || 0) + " · blocked " + (root.counts.blocked || 0) + " · done " + (root.counts.done || 0)
+              ? "进行中 " + (root.counts.working || 0) + " · 阻塞 " + (root.counts.blocked || 0) + " · 完成 " + (root.counts.done || 0)
               : "Agent Status"
     }
 

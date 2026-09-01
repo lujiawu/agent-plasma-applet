@@ -15,15 +15,17 @@ PlasmoidItem {
     property int totalCount: 0
 
     readonly property string cliCommand: Qt.resolvedUrl("../code/opencode-status").toString().replace("file://", "")
-    readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
+    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
+    // readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
     readonly property string usageCliCommand: Qt.resolvedUrl("../code/opencode-usage").toString().replace("file://", "")
 
-    property bool tokenLoading: false
-    property string tokenErrorType: ""
-    property string tokenErrorMessage: ""
-    property var tokens: []
-    property real tokenWeekCny: 0
-    property real tokenDeepseekBalance: 0
+    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
+    // property bool tokenLoading: false
+    // property string tokenErrorType: ""
+    // property string tokenErrorMessage: ""
+    // property var tokens: []
+    // property real tokenWeekCny: 0
+    // property real tokenDeepseekBalance: 0
 
     property bool usageLoading: false
     property string usageErrorType: ""
@@ -51,8 +53,8 @@ PlasmoidItem {
         return String(n)
     }
 
-    // Initial snapshot (one-shot), then --watch blocks on inotify until the
-    // state file changes; onNewData re-arms the watch -> event-driven, no polling.
+    // Initial snapshot (one-shot), then --watch subscribes to herdr events until
+    // an agent status changes; onNewData re-arms the watch -> event-driven, no polling.
     function refresh() {
         if (loading || watching) {
             return
@@ -127,46 +129,45 @@ PlasmoidItem {
         }
     }
 
-    // Token usage: a separate data source, fetched only when the full
-    // representation is expanded (no Timer, no inotify). One-shot per expand.
-    Plasma5Support.DataSource {
-        id: tokenCli
-        engine: "executable"
-        connectedSources: []
-        onNewData: function (sourceName, data) {
-            tokenCli.disconnectSource(sourceName)
-            root.tokenLoading = false
-            const exitCode = data["exit code"]
-            const out = (data["stdout"] || "").trim()
-            if (exitCode !== 0 || out === "") {
-                root.tokenErrorType = exitCode === 0 ? "empty_output" : "cli_error"
-                root.tokenErrorMessage = exitCode === 0 ? "token CLI produced no output" : "token CLI exited with code " + exitCode
-                root.tokens = []
-                root.tokenDeepseekBalance = 0
-            } else {
-                try {
-                    const json = JSON.parse(out)
-                    if (!json.ok) {
-                        root.tokenErrorType = json.error || "unknown"
-                        root.tokenErrorMessage = json.message || "Unknown error"
-                        root.tokens = []
-                        root.tokenDeepseekBalance = 0
-                    } else {
-                        root.tokens = json.tokens || []
-                        root.tokenWeekCny = json.week_actual_cny_ds || 0
-                        root.tokenDeepseekBalance = json.deepseek_balance || 0
-                        root.tokenErrorType = ""
-                        root.tokenErrorMessage = ""
-                    }
-                } catch (e) {
-                    root.tokenErrorType = "invalid_json"
-                    root.tokenErrorMessage = "Failed to parse token CLI output"
-                    root.tokens = []
-                    root.tokenDeepseekBalance = 0
-                }
-            }
-        }
-    }
+    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
+    // Plasma5Support.DataSource {
+    //     id: tokenCli
+    //     engine: "executable"
+    //     connectedSources: []
+    //     onNewData: function (sourceName, data) {
+    //         tokenCli.disconnectSource(sourceName)
+    //         root.tokenLoading = false
+    //         const exitCode = data["exit code"]
+    //         const out = (data["stdout"] || "").trim()
+    //         if (exitCode !== 0 || out === "") {
+    //             root.tokenErrorType = exitCode === 0 ? "empty_output" : "cli_error"
+    //             root.tokenErrorMessage = exitCode === 0 ? "token CLI produced no output" : "token CLI exited with code " + exitCode
+    //             root.tokens = []
+    //             root.tokenDeepseekBalance = 0
+    //         } else {
+    //             try {
+    //                 const json = JSON.parse(out)
+    //                 if (!json.ok) {
+    //                     root.tokenErrorType = json.error || "unknown"
+    //                     root.tokenErrorMessage = json.message || "Unknown error"
+    //                     root.tokens = []
+    //                     root.tokenDeepseekBalance = 0
+    //                 } else {
+    //                     root.tokens = json.tokens || []
+    //                     root.tokenWeekCny = json.week_actual_cny_ds || 0
+    //                     root.tokenDeepseekBalance = json.deepseek_balance || 0
+    //                     root.tokenErrorType = ""
+    //                     root.tokenErrorMessage = ""
+    //                 }
+    //             } catch (e) {
+    //                 root.tokenErrorType = "invalid_json"
+    //                 root.tokenErrorMessage = "Failed to parse token CLI output"
+    //                 root.tokens = []
+    //                 root.tokenDeepseekBalance = 0
+    //             }
+    //         }
+    //     }
+    // }
 
     // OpenCode plan usage: a separate data source, fetched only when the full
     // representation is expanded (no Timer, no inotify). One-shot per expand.
@@ -221,15 +222,17 @@ PlasmoidItem {
 
     Component.onCompleted: refresh()
 
-    // Lazy fetch: connect token/usage CLIs on expand, disconnect on collapse.
+    // Lazy fetch: connect usage CLI on expand, disconnect on collapse.
     onExpandedChanged: {
         if (root.expanded) {
-            root.tokenLoading = true
-            tokenCli.connectSource(tokenCliCommand)
+            // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
+            // root.tokenLoading = true
+            // tokenCli.connectSource(tokenCliCommand)
             root.usageLoading = true
             usageCli.connectSource(usageCliCommand)
         } else {
-            tokenCli.disconnectSource(tokenCliCommand)
+            // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
+            // tokenCli.disconnectSource(tokenCliCommand)
             usageCli.disconnectSource(usageCliCommand)
         }
     }

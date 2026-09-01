@@ -1,37 +1,27 @@
-# agent-status.json 只读格式约定
+# herdr socket API 只读约定
 
-`herdr-bridge` daemon（systemd user 服务）原子写入的 agent 状态文件，本 applet 的
-唯一数据源。路径：`~/.cache/agent-status.json`（可用 `$HERDR_STATE_FILE` 覆盖，
-CLI 通过 `--state-file` 传入）。
+`opencode-status` CLI 的唯一数据源是 **herdr socket API**（`HERDR_SOCKET_PATH`，
+默认 `~/.config/herdr/herdr.sock`）。CLI 只读，绝不写/删任何 herdr 文件或 socket。
 
-## 字段
+## 数据获取
 
-顶层是 JSON **数组**，每项一个 agent（pane）：
+- **快照**：`session.snapshot`（JSON-RPC over Unix socket，一次性请求-响应）。
+- **事件订阅**：`events.subscribe` 订阅 `pane.agent_status_changed` +
+  `pane.created`/`pane.closed`。返回 `subscription_started` 后保持连接，事件实时推送
+  （有 `id` 是响应，有 `event` 是事件推送）。
 
-| 字段        | 类型   | 说明                                                     |
-| ----------- | ------ | -------------------------------------------------------- |
-| `status`    | string | `working \| blocked \| done \| idle \| unknown`          |
-| `folder`    | string | agent cwd 的 basename，可能为空                          |
-| `workspace` | string | herdr workspace id，可能为空                             |
-| `title`     | string | 终端标题，可能为空                                       |
+## 字段映射（herdr snapshot → CLI 输出）
 
-示例：
-
-```json
-[{"status":"working","folder":"c-iot-server","workspace":"w1E","title":"✅ c-iot-server"}]
-```
-
-注意：herdr 可能写入 `folder/workspace/title` 全空的占位项（agent 已检测到但尚无
-上下文），CLI 原样透传，不过滤、不丢弃。
-
-## 写入方式
-
-`atomic_write`（mkstemp + `os.replace`）保证读者永远看到完整内容，不会读到半截。
-因此**监听父目录**（inotify `MOVED_TO/CLOSE_WRITE/CREATE/DELETE`）而非文件 inode
-——原子替换会让文件 inode 失效。
+| CLI 输出 | herdr snapshot 字段 | 说明 |
+| -------- | ------------------- | ---- |
+| `status` | `agent_status`      | `working \| blocked \| done \| idle \| unknown` |
+| `folder` | `cwd`               | agent 工作目录 |
+| `workspace` | workspace `label` | 从 `snapshot.workspaces` 按 `workspace_id` 映射 |
+| `title`  | `terminal_title_stripped` | 去掉 `OC | ` 前缀 |
 
 ## 只读约定（铁律）
 
-- CLI 只读，绝不写/删该文件，也不创建任何文件。此铁律仅覆盖 herdr state；token CLI 自身维护的派生数据（ds-balance.log）不在此限。
+- CLI 只读，绝不写/删任何 herdr 文件或 socket。此铁律仅覆盖 herdr 状态；token CLI 自身维护的派生数据（ds-balance.log）不在此限。
 - `status` 之外的字段（herdr 内部结构）对 applet 透明，不解析。
 - 未知 `status` 值一律归为 `unknown`。
+- 无 `agent` 字段的 pane（纯 shell）不输出。

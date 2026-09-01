@@ -1,6 +1,6 @@
 # Agent Status Plasmoid
 
-只读展示 herdr 各 agent 当前状态的 KDE Plasma 6 applet。数据流 `QML → CLI → agent-status.json`，CLI 是唯一允许触碰 state file 的组件。
+只读展示 herdr 各 agent 当前状态的 KDE Plasma 6 applet。数据流 `QML → CLI → herdr socket API`，CLI 是唯一允许触碰 herdr 状态的组件。
 
 ## Language
 
@@ -21,11 +21,11 @@ agent 当前状态，∈ `working | blocked | done | idle | unknown`。
 _Avoid_: state
 
 **State file**:
-`~/.cache/agent-status.json`，herdr-bridge 原子写入、applet 唯一只读数据源。
+`~/.cache/agent-status.json`，herdr-bridge 原子写入的旧数据源（已废弃，CLI 现直连 herdr socket）。
 _Avoid_: cache
 
-**herdr-bridge**:
-原子写入 state file 的 systemd user 守护进程。
+**herdr socket API**:
+`~/.config/herdr/herdr.sock`（`HERDR_SOCKET_PATH`），CLI 唯一数据源。`session.snapshot` 取快照，`events.subscribe` 订阅 `pane.agent_status_changed` 事件。
 _Avoid_: bridge
 
 **Token**:

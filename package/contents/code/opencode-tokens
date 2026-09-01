@@ -146,7 +146,7 @@ def iter_messages(sources, lower_ms, upper_ms):
 def refresh_ds_balance():
     """Best-effort: fetch DeepSeek balance and update our own ds-balance.log.
     This is the token CLI's OWN derived data, not the herdr state file, so the
-    read-only iron rule (scoped to agent-status.json) does not apply. No-op on
+    read-only iron rule (scoped to herdr state) does not apply. No-op on
     missing DEEPSEEK_API_KEY or any network/parse/write failure."""
     api_key = os.environ.get("DEEPSEEK_API_KEY")
     if not api_key:

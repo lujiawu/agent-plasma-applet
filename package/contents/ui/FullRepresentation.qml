@@ -11,6 +11,23 @@ ColumnLayout {
     Layout.preferredWidth: Kirigami.Units.gridUnit * 22
     spacing: Kirigami.Units.smallSpacing
 
+    function statusText(s) {
+        switch (s) {
+            case "working": return "进行中"
+            case "blocked": return "阻塞"
+            case "done": return "完成"
+            default: return "未知"
+        }
+    }
+
+    function agentBadge(a) {
+        switch (a) {
+            case "opencode": return "OC"
+            case "hermes": return "H"
+            default: return "?"
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
         Kirigami.Icon {
@@ -33,7 +50,7 @@ ColumnLayout {
     PlasmaComponents.Label {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === "" && root.dataAvailable
-        text: "working " + (root.counts.working || 0) + " · blocked " + (root.counts.blocked || 0) + " · done " + (root.counts.done || 0)
+        text: "进行中 " + (root.counts.working || 0) + " · 阻塞 " + (root.counts.blocked || 0) + " · 完成 " + (root.counts.done || 0)
         color: Kirigami.Theme.disabledTextColor
     }
 
@@ -82,25 +99,37 @@ ColumnLayout {
             width: ListView.view.width
             spacing: Kirigami.Units.smallSpacing
             Rectangle {
-                width: Kirigami.Units.smallSpacing
+                width: Kirigami.Units.gridUnit * 0.25
                 height: width
                 radius: width / 2
                 color: root.statusColor(modelData.status)
+                Layout.alignment: Qt.AlignVCenter
+            }
+            PlasmaComponents.Label {
+                text: full.agentBadge(modelData.agent)
+                font.bold: true
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize - 2
+                color: modelData.agent === "opencode" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.disabledTextColor
                 Layout.alignment: Qt.AlignVCenter
             }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
                 PlasmaComponents.Label {
-                    text: modelData.title || modelData.folder || "(untitled)"
+                    text: modelData.title || modelData.folder_basename || "(untitled)"
                     elide: Text.ElideRight
                     font.bold: true
+                    color: modelData.status === "working"
+                          ? root.statusColor("working")
+                          : (modelData.focused ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor)
                     Layout.fillWidth: true
                 }
                 PlasmaComponents.Label {
-                    text: [modelData.status, modelData.folder, modelData.workspace]
+                    text: [full.statusText(modelData.status), modelData.workspace, modelData.folder_basename]
                           .filter(function(p) { return p; }).join(" · ")
-                    color: Kirigami.Theme.disabledTextColor
+                    color: modelData.status === "working"
+                          ? root.statusColor("working")
+                          : Kirigami.Theme.disabledTextColor
                     elide: Text.ElideRight
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize - 1
                     Layout.fillWidth: true
@@ -115,64 +144,22 @@ ColumnLayout {
         Layout.topMargin: Kirigami.Units.smallSpacing
     }
 
-    // Token usage is secondary information, kept below the primary agent list.
+    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
+    // ColumnLayout {
+    //     Layout.fillWidth: true
+    //     visible: !root.loading && root.errorType === ""
+    //     PlasmaComponents.Label { text: "Token 用量"; color: Kirigami.Theme.disabledTextColor; font.bold: true; Layout.fillWidth: true }
+    //     PlasmaComponents.Label { Layout.fillWidth: true; visible: root.tokenLoading; text: "读取 token 用量…"; color: Kirigami.Theme.disabledTextColor }
+    //     PlasmaComponents.Label { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType !== ""; text: root.tokenErrorType === "usage_not_found" ? "无 opencode 用量数据" : (root.tokenErrorMessage || root.tokenErrorType); color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap }
+    //     PlasmaComponents.Label { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length === 0; text: "本周无 token 用量"; color: Kirigami.Theme.disabledTextColor }
+    //     ColumnLayout { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length > 0; spacing: Kirigami.Units.smallSpacing; Repeater { model: root.tokens; delegate: RowLayout { Layout.fillWidth: true; spacing: Kirigami.Units.smallSpacing; PlasmaComponents.Label { text: modelData.provider; elide: Text.ElideRight; Layout.fillWidth: true } PlasmaComponents.Label { text: "今 " + root.formatTokens(modelData.today_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } PlasmaComponents.Label { text: "周 " + root.formatTokens(modelData.week_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } } } }
+    // }
+
+    // OpenCode plan usage (weekly / monthly percentages), shown at the
+    // bottom of the token section. Event-driven: fetched on expand only.
     ColumnLayout {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === ""
-        PlasmaComponents.Label {
-            text: "Token 用量"
-            color: Kirigami.Theme.disabledTextColor
-            font.bold: true
-            Layout.fillWidth: true
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: root.tokenLoading
-            text: "读取 token 用量…"
-            color: Kirigami.Theme.disabledTextColor
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: !root.tokenLoading && root.tokenErrorType !== ""
-            text: root.tokenErrorType === "usage_not_found" ? "无 opencode 用量数据" : (root.tokenErrorMessage || root.tokenErrorType)
-            color: Kirigami.Theme.negativeTextColor
-            wrapMode: Text.Wrap
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length === 0
-            text: "本周无 token 用量"
-            color: Kirigami.Theme.disabledTextColor
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length > 0
-            spacing: Kirigami.Units.smallSpacing
-            Repeater {
-                model: root.tokens
-                delegate: RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
-                    PlasmaComponents.Label {
-                        text: modelData.provider
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-                    PlasmaComponents.Label {
-                        text: "今 " + root.formatTokens(modelData.today_token)
-                        horizontalAlignment: Text.AlignRight
-                        color: Kirigami.Theme.disabledTextColor
-                    }
-                    PlasmaComponents.Label {
-                        text: "周 " + root.formatTokens(modelData.week_token)
-                        horizontalAlignment: Text.AlignRight
-                        color: Kirigami.Theme.disabledTextColor
-                    }
-                }
-            }
-        }
-        // OpenCode plan usage (weekly / monthly percentages), shown at the
-        // bottom of the token section. Event-driven: fetched on expand only.
         PlasmaComponents.Label {
             Layout.fillWidth: true
             visible: !root.usageLoading && root.usageErrorType !== ""

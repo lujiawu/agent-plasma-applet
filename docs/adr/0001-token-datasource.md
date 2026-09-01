@@ -4,7 +4,7 @@ MVP 冻结后新增 token 用量展示。决定：`opencode-tokens` 为独立、
 `~/.config/bin/llm-usage` 自行重写聚合逻辑，不 shell out）；输出复用 `opencode-status` 的
 envelope 协议（`schema_version` / `ok` / `error`）；数据在 FullRepresentation 展开时按需读取，
 无 Timer、无 inotify。token CLI 内联 ds-balance 的 DeepSeek 余额抓取并维护自身
-`ds-balance.log`（写自身派生数据，不违反铁律——铁律仅约束 herdr 的 `agent-status.json`）。
+`ds-balance.log`（写自身派生数据，不违反铁律——铁律仅约束 herdr 状态）。
 
 **Considered Options**
 - 调 `llm-usage --json` 透传：代码最少，但 `llm-usage` 模块顶层 `import tabulate`，缺包即
@@ -13,7 +13,7 @@ envelope 协议（`schema_version` / `ok` / `error`）；数据在 FullRepresent
 - inotify 监听：token 源是 `opencode.db` / `ds-balance.log` 实时计算值，无稳定可 watch 的文件。
 
 **Consequences**
-- `opencode-tokens` 与 `opencode-status` 正交：agent 状态仍走 inotify watch 链路，token 走
+- `opencode-tokens` 与 `opencode-status` 正交：agent 状态走 herdr socket 事件订阅链路，token 走
   第二个 `executable` DataSource，由 `Plasmoid.expandedChanged` 连接/断开。
 - 错误协议对齐 agent-status：`usage_not_found`（db 缺失）、`week_actual_cny_ds: 0`（ds-balance
   缺失降级）、空聚合透传空数组。
