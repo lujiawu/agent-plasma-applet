@@ -13,11 +13,21 @@ PlasmoidItem {
     property var agents: []
     property var counts: ({})
     property int totalCount: 0
+    property bool tideLoading: false
+    property bool tideAvailable: false
+    property string tideErrorMessage: ""
+    property string tidePhase: "UNKNOWN"
+    property string tideMessage: ""
+    property string tideNextBoundary: ""
+    property var tideShutdown: ({})
+    property var tideTodos: ({})
+    property var tideWarnings: []
 
     readonly property string cliCommand: Qt.resolvedUrl("../code/opencode-status").toString().replace("file://", "")
     // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
     // readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
     readonly property string usageCliCommand: Qt.resolvedUrl("../code/opencode-usage").toString().replace("file://", "")
+    readonly property string tideCliCommand: Qt.resolvedUrl("../code/ai-tide-status").toString().replace("file://", "")
 
     // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
     // property bool tokenLoading: false
@@ -46,6 +56,28 @@ PlasmoidItem {
         }
     }
 
+    function tideColor() {
+        switch (tidePhase) {
+            case "FOCUS": return "#2ecc71"
+            case "MORNING":
+            case "WIND_DOWN": return "#f39c12"
+            case "SHUTDOWN_DUE": return "#e74c3c"
+            case "OFF": return "#95a5a6"
+            default: return "#e74c3c"
+        }
+    }
+
+    function tidePhaseText() {
+        switch (tidePhase) {
+            case "MORNING": return "晨间"
+            case "FOCUS": return "专注"
+            case "WIND_DOWN": return "收尾"
+            case "SHUTDOWN_DUE": return "该交接"
+            case "OFF": return "已下班"
+            default: return "异常"
+        }
+    }
+
     function formatTokens(n) {
         if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"
         if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"
@@ -61,6 +93,14 @@ PlasmoidItem {
         }
         loading = true
         cli.connectSource(cliCommand)
+        refreshTide()
+    }
+
+    function refreshTide() {
+        if (!tideLoading) {
+            tideLoading = true
+            tideCli.connectSource(tideCliCommand)
+        }
     }
 
     function watch() {
@@ -126,6 +166,42 @@ PlasmoidItem {
             // Debounce re-arm: if --watch fails instantly (e.g. state file dir
             // gone) this gap keeps the retry from becoming a tight spawn loop.
             rearmTimer.start()
+        }
+    }
+
+    Plasma5Support.DataSource {
+        id: tideCli
+        engine: "executable"
+        connectedSources: []
+        // The command path and all dws arguments are fixed inside ai-tide-status.
+        onNewData: function (sourceName, data) {
+            tideCli.disconnectSource(sourceName)
+            root.tideLoading = false
+            const out = (data["stdout"] || "").trim()
+            if (data["exit code"] !== 0 || out === "") {
+                root.tideAvailable = false
+                root.tideErrorMessage = "无法读取 AI Tide 状态"
+                return
+            }
+            try {
+                const json = JSON.parse(out)
+                if (!json.ok) {
+                    root.tideAvailable = false
+                    root.tideErrorMessage = json.message || "无法读取 AI Tide 状态"
+                    return
+                }
+                root.tideAvailable = true
+                root.tideErrorMessage = ""
+                root.tidePhase = json.phase || "UNKNOWN"
+                root.tideMessage = json.message || ""
+                root.tideNextBoundary = json.next_boundary || ""
+                root.tideShutdown = json.shutdown || ({})
+                root.tideTodos = json.todos || ({})
+                root.tideWarnings = json.warnings || []
+            } catch (e) {
+                root.tideAvailable = false
+                root.tideErrorMessage = "AI Tide 输出无效"
+            }
         }
     }
 
@@ -230,10 +306,13 @@ PlasmoidItem {
             // tokenCli.connectSource(tokenCliCommand)
             root.usageLoading = true
             usageCli.connectSource(usageCliCommand)
+            root.refreshTide()
         } else {
             // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
             // tokenCli.disconnectSource(tokenCliCommand)
             usageCli.disconnectSource(usageCliCommand)
+            tideCli.disconnectSource(tideCliCommand)
+            root.tideLoading = false
         }
     }
 

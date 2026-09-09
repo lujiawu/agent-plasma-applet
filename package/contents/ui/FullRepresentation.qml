@@ -47,6 +47,71 @@ ColumnLayout {
         }
     }
 
+    ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing
+        PlasmaComponents.Label {
+            text: root.tideAvailable ? "AI Tide · " + root.tidePhaseText() : "AI Tide · 异常"
+            color: root.tideColor()
+            font.bold: true
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            text: root.tideAvailable ? root.tideMessage : root.tideErrorMessage
+            wrapMode: Text.Wrap
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tideAvailable && root.tideNextBoundary !== ""
+            text: "下一边界：" + root.tideNextBoundary
+            color: Kirigami.Theme.disabledTextColor
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tideAvailable && root.tideTodos.available
+            text: "今日待办 " + (root.tideTodos.count || 0) + " 项"
+                  + ((root.tideTodos.urgent_count || 0) > 0 ? " · 高优先级 " + root.tideTodos.urgent_count + " 项" : "")
+            color: Kirigami.Theme.disabledTextColor
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tideAvailable && !root.tideTodos.available
+            text: "今日待办不可用：" + (root.tideTodos.error || "未知错误")
+            color: Kirigami.Theme.negativeTextColor
+            wrapMode: Text.Wrap
+        }
+        Repeater {
+            model: root.tideAvailable && root.tideTodos.available ? root.tideTodos.items || [] : []
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                text: "• " + modelData.title
+                elide: Text.ElideRight
+                color: modelData.priority >= 30 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+            }
+        }
+        Repeater {
+            model: root.tideAvailable ? root.tideWarnings : []
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                text: "! " + modelData
+                color: Kirigami.Theme.negativeTextColor
+                wrapMode: Text.Wrap
+            }
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tideAvailable && root.tidePhase === "OFF" && (root.counts.working || 0) > 0
+            text: "! 已交接，但仍有 " + root.counts.working + " 个 Agent 运行中"
+            color: Kirigami.Theme.negativeTextColor
+        }
+        PlasmaComponents.Label {
+            Layout.fillWidth: true
+            visible: root.tideAvailable && (root.counts.blocked || 0) > 0
+            text: "! 有 " + root.counts.blocked + " 个 Agent 阻塞，留待下个检查点处理"
+            color: Kirigami.Theme.negativeTextColor
+        }
+    }
+
     PlasmaComponents.Label {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === "" && root.dataAvailable
