@@ -19,18 +19,25 @@ PlasmaComponents.ToolButton {
     Layout.maximumWidth: Kirigami.Units.gridUnit * 4
     implicitWidth: Kirigami.Units.gridUnit * 4
 
-    PlasmaComponents.ToolTip {
-        text: (root.totalCount > 0
-               ? "进行中 " + (root.counts.working || 0) + " · 阻塞 " + (root.counts.blocked || 0) + " · 完成 " + (root.counts.done || 0)
-               : "Agent Status")
-              + "\nAI Tide：" + root.tidePhaseText()
-              + (root.tideNextBoundary ? " · 下一边界 " + root.tideNextBoundary : "")
-    }
-
     background: Rectangle {
         radius: Kirigami.Units.smallSpacing
-        color: root.tideColor()
-        opacity: root.tideAvailable ? 0.18 : 0
+        color: "transparent"
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: parent.radius
+            color: root.tideColor()
+            opacity: root.tideAvailable ? 0.30 : 0
+        }
+        Rectangle {
+            width: 3
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            radius: width / 2
+            color: root.tideColor()
+            visible: root.tideAvailable
+        }
     }
 
     // The badge lives in contentItem (the one slot proven to draw — overlay

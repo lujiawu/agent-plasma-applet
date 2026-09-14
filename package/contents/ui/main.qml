@@ -19,7 +19,6 @@ PlasmoidItem {
     property string tidePhase: "UNKNOWN"
     property string tideMessage: ""
     property string tideNextBoundary: ""
-    property var tideShutdown: ({})
     property var tideTodos: ({})
     property var tideWarnings: []
 
@@ -195,7 +194,6 @@ PlasmoidItem {
                 root.tidePhase = json.phase || "UNKNOWN"
                 root.tideMessage = json.message || ""
                 root.tideNextBoundary = json.next_boundary || ""
-                root.tideShutdown = json.shutdown || ({})
                 root.tideTodos = json.todos || ({})
                 root.tideWarnings = json.warnings || []
             } catch (e) {

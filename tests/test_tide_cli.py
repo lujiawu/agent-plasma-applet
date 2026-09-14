@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 
@@ -38,32 +37,14 @@ def main():
         dws.write_text("#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"todoCards\":[{\"subject\":\"Urgent task\",\"priority\":40}]}}'\n", encoding="utf-8")
         dws.chmod(0o755)
         home = tmp / "home"
-        dashboard = home / ".config" / "dashboard"
-        dashboard.mkdir(parents=True)
+        home.mkdir()
 
         rc, state = run_cli(home, dws)
-        check("missing shutdown remains readable", rc == 0 and state["shutdown"]["status"] == "missing")
-        check("today todos summarized", state["todos"]["count"] == 1 and state["todos"]["urgent_count"] == 1)
-
-        (dashboard / "WORK_SHUTDOWN.md").write_text("""# Work Shutdown
-
-日期：%s
-
-## 今天完成
-- 完成
-## 未完成
-- 无
-## 当前状态
-- 干净
-## 明天第一件事
-- 开始
-## 风险
-- 无
-## Agent 状态
-- 无
-""" % datetime.now().astimezone().date().isoformat(), encoding="utf-8")
+        check("today todos summarized", rc == 0 and state["todos"]["label"] == "今日待办" and state["todos"]["count"] == 1)
+        check("no markdown shutdown field", "shutdown" not in state and state["phase"] != "OFF")
+        dws.write_text("#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"todoCards\":[]}}'\n", encoding="utf-8")
         rc, state = run_cli(home, dws)
-        check("complete shutdown enters OFF", rc == 0 and state["shutdown"]["status"] == "complete" and state["phase"] == "OFF")
+        check("empty today switches to tomorrow", rc == 0 and state["todos"]["label"] == "明日待办")
         print("\n%d passed, %d failed" % (PASS, FAIL))
         return 1 if FAIL else 0
     finally:

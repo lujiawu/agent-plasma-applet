@@ -28,6 +28,12 @@ ColumnLayout {
         }
     }
 
+    function primaryConflict() {
+        if ((root.counts.blocked || 0) > 0)
+            return "有 " + root.counts.blocked + " 个 Agent 阻塞，留待下个检查点处理"
+        return root.tideWarnings.length > 0 ? root.tideWarnings[0] : ""
+    }
+
     RowLayout {
         Layout.fillWidth: true
         Kirigami.Icon {
@@ -47,69 +53,89 @@ ColumnLayout {
         }
     }
 
-    ColumnLayout {
+    Rectangle {
         Layout.fillWidth: true
-        spacing: Kirigami.Units.smallSpacing
-        PlasmaComponents.Label {
-            text: root.tideAvailable ? "AI Tide · " + root.tidePhaseText() : "AI Tide · 异常"
+        implicitHeight: tideContent.implicitHeight + Kirigami.Units.largeSpacing * 2
+        radius: Kirigami.Units.smallSpacing
+        color: Kirigami.Theme.alternateBackgroundColor
+        border.width: 1
+        border.color: root.tideColor()
+
+        Rectangle {
+            width: 4
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            radius: width / 2
             color: root.tideColor()
-            font.bold: true
         }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            text: root.tideAvailable ? root.tideMessage : root.tideErrorMessage
-            wrapMode: Text.Wrap
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: root.tideAvailable && root.tideNextBoundary !== ""
-            text: "下一边界：" + root.tideNextBoundary
-            color: Kirigami.Theme.disabledTextColor
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: root.tideAvailable && root.tideTodos.available
-            text: "今日待办 " + (root.tideTodos.count || 0) + " 项"
-                  + ((root.tideTodos.urgent_count || 0) > 0 ? " · 高优先级 " + root.tideTodos.urgent_count + " 项" : "")
-            color: Kirigami.Theme.disabledTextColor
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: root.tideAvailable && !root.tideTodos.available
-            text: "今日待办不可用：" + (root.tideTodos.error || "未知错误")
-            color: Kirigami.Theme.negativeTextColor
-            wrapMode: Text.Wrap
-        }
-        Repeater {
-            model: root.tideAvailable && root.tideTodos.available ? root.tideTodos.items || [] : []
-            PlasmaComponents.Label {
+
+        ColumnLayout {
+            id: tideContent
+            anchors.fill: parent
+            anchors.margins: Kirigami.Units.largeSpacing
+            spacing: Kirigami.Units.smallSpacing
+            RowLayout {
                 Layout.fillWidth: true
-                text: "• " + modelData.title
-                elide: Text.ElideRight
-                color: modelData.priority >= 30 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                PlasmaComponents.Label {
+                    text: root.tideAvailable ? root.tidePhaseText() : "异常"
+                    color: root.tideColor()
+                    font.bold: true
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize + 2
+                }
+                Item { Layout.fillWidth: true }
+                PlasmaComponents.Label {
+                    visible: root.tideAvailable && root.tideNextBoundary !== ""
+                    text: "下一边界 " + root.tideNextBoundary
+                    color: Kirigami.Theme.disabledTextColor
+                }
             }
-        }
-        Repeater {
-            model: root.tideAvailable ? root.tideWarnings : []
             PlasmaComponents.Label {
                 Layout.fillWidth: true
-                text: "! " + modelData
+                text: root.tideAvailable ? root.tideMessage : root.tideErrorMessage
+                wrapMode: Text.Wrap
+            }
+            Kirigami.Separator { Layout.fillWidth: true }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: root.tideAvailable && root.tideTodos.available
+                text: (root.tideTodos.label || "今日待办") + "  " + (root.tideTodos.count || 0) + " 项"
+                      + ((root.tideTodos.urgent_count || 0) > 0 ? " · 高优先级 " + root.tideTodos.urgent_count + " 项" : "")
+                font.bold: true
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: root.tideAvailable && !root.tideTodos.available
+                text: "今日待办不可用：" + (root.tideTodos.error || "未知错误")
                 color: Kirigami.Theme.negativeTextColor
                 wrapMode: Text.Wrap
             }
+            Repeater {
+                model: root.tideAvailable && root.tideTodos.available ? (root.tideTodos.items || []).slice(0, 3) : []
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: "• " + modelData.title
+                    elide: Text.ElideRight
+                    color: modelData.priority >= 30 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                }
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                visible: root.tideAvailable && full.primaryConflict() !== ""
+                text: "! " + full.primaryConflict()
+                color: Kirigami.Theme.negativeTextColor
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
         }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: root.tideAvailable && root.tidePhase === "OFF" && (root.counts.working || 0) > 0
-            text: "! 已交接，但仍有 " + root.counts.working + " 个 Agent 运行中"
-            color: Kirigami.Theme.negativeTextColor
-        }
-        PlasmaComponents.Label {
-            Layout.fillWidth: true
-            visible: root.tideAvailable && (root.counts.blocked || 0) > 0
-            text: "! 有 " + root.counts.blocked + " 个 Agent 阻塞，留待下个检查点处理"
-            color: Kirigami.Theme.negativeTextColor
-        }
+    }
+
+    Kirigami.Separator { Layout.fillWidth: true }
+
+    PlasmaComponents.Label {
+        text: "Agents"
+        font.bold: true
+        color: Kirigami.Theme.disabledTextColor
     }
 
     PlasmaComponents.Label {

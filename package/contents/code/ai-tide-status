@@ -2,21 +2,16 @@
 """Read-only AI Tide summary for the Agent Status plasmoid."""
 import json
 import os
-import re
 import subprocess
 import sys
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 
-SHUTDOWN_PATH = Path.home() / ".config" / "dashboard" / "WORK_SHUTDOWN.md"
 DWS = str(Path.home() / ".npm-global" / "bin" / "dws")
-REQUIRED_SECTIONS = ("今天完成", "未完成", "当前状态", "明天第一件事", "风险", "Agent 状态")
 
 
-def phase_for(now, shutdown_complete):
-    if shutdown_complete:
-        return "OFF"
+def phase_for(now):
     current = now.time()
     if current < time(10):
         return "MORNING"
@@ -27,30 +22,9 @@ def phase_for(now, shutdown_complete):
     return "SHUTDOWN_DUE"
 
 
-def read_shutdown(today):
-    if not SHUTDOWN_PATH.is_file():
-        return {"status": "missing", "message": "今日尚未创建 WORK_SHUTDOWN.md"}
-    try:
-        text = SHUTDOWN_PATH.read_text(encoding="utf-8")
-    except OSError as exc:
-        return {"status": "error", "message": "无法读取 WORK_SHUTDOWN.md: " + str(exc)}
-
-    date_match = re.search(r"^日期：\s*(.+?)\s*$", text, re.MULTILINE)
-    dated_today = bool(date_match and today.isoformat() in date_match.group(1))
-    missing = []
-    for section in REQUIRED_SECTIONS:
-        match = re.search(r"^## " + re.escape(section) + r"\s*$([\s\S]*?)(?=^## |\Z)", text, re.MULTILINE)
-        if not match or not re.search(r"^-\s*\S", match.group(1), re.MULTILINE):
-            missing.append(section)
-    if dated_today and not missing:
-        return {"status": "complete", "message": "今日工作上下文已交接", "path": str(SHUTDOWN_PATH)}
-    message = "交接日期不是今天" if not dated_today else "交接缺少：" + "、".join(missing)
-    return {"status": "incomplete", "message": message, "path": str(SHUTDOWN_PATH)}
-
-
-def read_todos(now):
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    end = now.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
+def read_todos(day):
+    start = datetime.combine(day, time.min).astimezone().isoformat()
+    end = datetime.combine(day, time.max).astimezone().isoformat()
     dws = DWS if os.path.exists(DWS) else "dws"
     command = [
         dws, "todo", "task", "list", "--status", "false", "--size", "100",
@@ -93,33 +67,32 @@ def read_todos(now):
 
 def main():
     now = datetime.now().astimezone()
-    shutdown = read_shutdown(now.date())
-    todos = read_todos(now)
-    phase = phase_for(now, shutdown["status"] == "complete")
+    today_todos = read_todos(now.date())
+    todos = today_todos
+    todo_day = "today"
+    if today_todos["available"] and today_todos["count"] == 0:
+        todos = read_todos(now.date() + timedelta(days=1))
+        todo_day = "tomorrow"
+    todos["label"] = "明日待办" if todo_day == "tomorrow" else "今日待办"
+    phase = phase_for(now)
     warnings = []
-    if shutdown["status"] != "complete":
-        warnings.append(shutdown["message"])
     if not todos["available"]:
-        warnings.append("今日待办不可用：" + todos["error"])
+        warnings.append(todos["label"] + "不可用：" + todos["error"])
     elif todos["urgent_count"]:
-        warnings.append("今日有 " + str(todos["urgent_count"]) + " 项高优先级待办")
-    if phase == "SHUTDOWN_DUE" and shutdown["status"] != "complete":
-        warnings.append("已到下班边界，尚未完成工作交接")
+        warnings.append(todos["label"] + "有 " + str(todos["urgent_count"]) + " 项高优先级")
     messages = {
         "MORNING": "先确认今日边界，再开始工作。",
         "FOCUS": "人做决策，AI 在后台执行。",
         "WIND_DOWN": "只做 Review、测试、提交与文档。",
-        "SHUTDOWN_DUE": "工作时间已到，完成交接后进入 OFF。",
-        "OFF": "工作上下文已交接。",
+        "SHUTDOWN_DUE": "工作时间已到，今天的待办留待明日处理。",
     }
-    boundary = "明日开始" if phase == "OFF" else ("17:00 Shutdown" if phase == "WIND_DOWN" else "15:30 Freeze" if phase == "FOCUS" else "10:00 Focus")
+    boundary = "17:00 Shutdown" if phase == "WIND_DOWN" else "15:30 Freeze" if phase == "FOCUS" else "10:00 Focus"
     print(json.dumps({
         "schema_version": 1,
         "ok": True,
         "phase": phase,
         "message": messages[phase],
         "next_boundary": boundary,
-        "shutdown": shutdown,
         "todos": todos,
         "warnings": warnings,
         "queried_at": now.isoformat(),
