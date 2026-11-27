@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""opencode-usage: read-only CLI reporting opencode plan usage.
+"""opencode-usage: read-only CLI reporting opencode plan + xmkj (NewAPI) usage.
 
-Data flow: QML -> CLI -> bb-browser site opencode/usage
-The CLI shells out to bb-browser (the only way to reach opencode's plan
-usage) and re-emits a subset of its JSON in the shared envelope
-(schema_version / ok / error) so QML parsing matches opencode-status /
-opencode-tokens. Only weekly and monthly windows are surfaced; rolling is
-dropped as the plasmoid shows just the two percentages.
+Data flow: QML -> CLI -> bb-browser site opencode/usage + newapi/usage
+The CLI shells out to bb-browser (the only way to reach opencode's plan usage
+and the NewAPI dashboard) and re-emits a subset of each JSON in the shared
+envelope (schema_version / ok / error). Each source is independent: one
+failing does not hide the other.
 """
 import json
 import os
@@ -15,7 +14,7 @@ import sys
 
 SCHEMA_VERSION = 2
 
-BB_BROWSER = "/home/lujiawu/.npm-global/bin/bb-browser"
+BB_BROWSER = os.environ.get("BB_BROWSER", "/home/lujiawu/.npm-global/bin/bb-browser")
 
 
 def emit(payload):
@@ -43,6 +42,30 @@ def find_bb_browser():
     return None
 
 
+def run_site(bb, site):
+    try:
+        proc = subprocess.run(
+            [bb, "site", site],
+            capture_output=True, text=True, timeout=20,
+        )
+    except Exception as e:
+        return {"ok": False, "error": "cli_error",
+                "message": "failed to run bb-browser", "details": str(e)}
+    if proc.returncode != 0:
+        return {"ok": False, "error": "cli_error",
+                "message": "bb-browser exited non-zero",
+                "details": proc.stderr.strip() or proc.stdout.strip()}
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        return {"ok": False, "error": "invalid_json",
+                "message": "bb-browser output is not valid JSON", "details": str(e)}
+
+
+def failed(data):
+    return not isinstance(data, dict) or bool(data.get("error")) or data.get("ok") is False
+
+
 def window(obj):
     if not isinstance(obj, dict):
         return None
@@ -54,36 +77,49 @@ def window(obj):
     }
 
 
+def opencode_source(data):
+    if failed(data):
+        return {"ok": False, "error": data.get("error") or "cli_error",
+                "message": data.get("hint") or data.get("message") or "opencode/usage failed"}
+    weekly = window(data.get("weekly"))
+    monthly = window(data.get("monthly"))
+    if weekly is None or monthly is None:
+        return {"ok": False, "error": "invalid_json",
+                "message": "usage payload missing weekly/monthly window"}
+    return {"ok": True, "weekly": weekly, "monthly": monthly}
+
+
+def xmkj_source(data):
+    if failed(data):
+        return {"ok": False, "error": data.get("error") or "cli_error",
+                "message": data.get("hint") or data.get("message") or "newapi/usage failed"}
+    consumed = data.get("consumed") or {}
+    monitor = data.get("monitor") or {}
+    return {
+        "ok": True,
+        "remaining_cny": data.get("remaining_cny", 0),
+        "budget_limit_cny": data.get("budget_limit_cny", 0),
+        "week_cny": (consumed.get("week") or {}).get("cny", 0),
+        "month_cny": (consumed.get("month") or {}).get("cny", 0),
+        "status": monitor.get("status", ""),
+    }
+
+
 def main():
     bb = find_bb_browser()
     if not bb:
         return err("bb_browser_not_found",
                    "bb-browser not found", details=BB_BROWSER)
-    try:
-        proc = subprocess.run(
-            [bb, "site", "opencode/usage"],
-            capture_output=True, text=True, timeout=20,
-        )
-    except Exception as e:
-        return err("cli_error", "failed to run bb-browser", details=str(e))
-    if proc.returncode != 0:
-        return err("cli_error", "bb-browser exited non-zero",
-                   details=proc.stderr.strip() or proc.stdout.strip())
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError as e:
-        return err("invalid_json", "bb-browser output is not valid JSON",
-                   details=str(e))
-    weekly = window(data.get("weekly"))
-    monthly = window(data.get("monthly"))
-    if weekly is None or monthly is None:
-        return err("invalid_json", "usage payload missing weekly/monthly window")
+    oc = opencode_source(run_site(bb, "opencode/usage"))
+    xk = xmkj_source(run_site(bb, "newapi/usage"))
+    if not oc.get("ok") and not xk.get("ok"):
+        return err("cli_error", "both usage sources failed",
+                   details={"opencode": oc, "xmkj": xk})
     emit({
         "schema_version": SCHEMA_VERSION,
         "ok": True,
-        "workspace": data.get("workspace", ""),
-        "weekly": weekly,
-        "monthly": monthly,
+        "opencode": oc,
+        "xmkj": xk,
     })
     return 0
 

@@ -246,8 +246,8 @@ ColumnLayout {
     //     ColumnLayout { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length > 0; spacing: Kirigami.Units.smallSpacing; Repeater { model: root.tokens; delegate: RowLayout { Layout.fillWidth: true; spacing: Kirigami.Units.smallSpacing; PlasmaComponents.Label { text: modelData.provider; elide: Text.ElideRight; Layout.fillWidth: true } PlasmaComponents.Label { text: "今 " + root.formatTokens(modelData.today_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } PlasmaComponents.Label { text: "周 " + root.formatTokens(modelData.week_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } } } }
     // }
 
-    // OpenCode plan usage (weekly / monthly percentages), shown at the
-    // bottom of the token section. Event-driven: fetched on expand only.
+    // Usage: opencode plan + xmkj (NewAPI) quota, fetched on expand only.
+    // One row per provider; each source is independent (one failing hides only itself).
     ColumnLayout {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === ""
@@ -260,35 +260,45 @@ ColumnLayout {
         }
         PlasmaComponents.Label {
             Layout.fillWidth: true
-            visible: !root.usageLoading && root.usageErrorType === "" && root.usageWeekPercent >= 0
-            text: "OpenCode 用量"
+            visible: !root.usageLoading && root.usageErrorType === ""
+            text: "用量"
             color: Kirigami.Theme.disabledTextColor
             font.bold: true
         }
         RowLayout {
             Layout.fillWidth: true
-            visible: !root.usageLoading && root.usageErrorType === ""
+            visible: !root.usageLoading && root.usageErrorType === "" && root.ocOk
             PlasmaComponents.Label {
-                text: "周 " + (root.usageWeekStatus === "ok" ? root.usageWeekPercent + "%" : "N/A")
+                text: "OC"
+                font.bold: true
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize - 2
+                color: Kirigami.Theme.positiveTextColor
+            }
+            PlasmaComponents.Label {
+                text: "周 " + (root.ocWeekStatus === "ok" ? root.ocWeekPercent + "%" : "N/A")
                 Layout.fillWidth: true
             }
             PlasmaComponents.Label {
-                text: root.usageWeekResetsAt ? "重置 " + root.usageWeekResetsAt.replace("T", " ").slice(0, 16) : ""
+                text: "月 " + (root.ocMonthStatus === "ok" ? root.ocMonthPercent + "%" : "N/A")
                 horizontalAlignment: Text.AlignRight
-                color: Kirigami.Theme.disabledTextColor
             }
         }
         RowLayout {
             Layout.fillWidth: true
-            visible: !root.usageLoading && root.usageErrorType === ""
+            visible: !root.usageLoading && root.usageErrorType === "" && root.xmkjOk
             PlasmaComponents.Label {
-                text: "月 " + (root.usageMonthStatus === "ok" ? root.usageMonthPercent + "%" : "N/A")
+                text: "xmkj"
+                font.bold: true
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize - 2
+                color: Kirigami.Theme.highlightColor
+            }
+            PlasmaComponents.Label {
+                text: "剩 ¥" + root.xmkjRemainingCny.toFixed(1) + "/" + Math.round(root.xmkjBudgetCny)
                 Layout.fillWidth: true
             }
             PlasmaComponents.Label {
-                text: root.usageMonthResetsAt ? "重置 " + root.usageMonthResetsAt.replace("T", " ").slice(0, 16) : ""
+                text: "月 ¥" + root.xmkjMonthCny.toFixed(1)
                 horizontalAlignment: Text.AlignRight
-                color: Kirigami.Theme.disabledTextColor
             }
         }
     }

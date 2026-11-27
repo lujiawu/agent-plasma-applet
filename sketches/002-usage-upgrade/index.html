@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Status · 用量区块升级原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#16181b;color:#e6e9ed;font:14px/1.45 system-ui,-apple-system,"Noto Sans CJK SC",sans-serif;display:grid;place-items:center;padding:28px}
+.wrap{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start;max-width:960px}
+.card{background:#282b30;border:1px solid #444951;border-radius:12px;box-shadow:0 18px 55px #0008;overflow:hidden}
+.card h2{margin:0;padding:10px 14px;font-size:13px;color:#aeb5be;background:#202226;border-bottom:1px solid #3b4047;display:flex;align-items:center;gap:8px}
+.tag{font-size:11px;font-weight:750;border-radius:9px;padding:1px 7px;color:#15191d}
+.tag.old{background:#87909c}.tag.new{background:#58cf87}
+.content{padding:12px 14px 13px}
+.section-head{font-size:12px;font-weight:700;color:#aeb5be;margin:2px 0 7px}
+.usage{background:#24272c;border:1px solid #3a3f46;border-radius:9px;padding:9px 11px}
+.row{display:flex;align-items:center;gap:9px;padding:4px 0}
+.row+.row{border-top:1px solid #33383f}
+.chip{font-size:11px;font-weight:800;border-radius:6px;padding:2px 7px;color:#15191d;min-width:38px;text-align:center}
+.chip.oc{background:#58cf87}.chip.xk{background:#71aef0}
+.metric{display:flex;gap:14px;font-size:13px}
+.metric b{font-weight:700}
+.metric .dim{color:#aeb5be;font-weight:400}
+.metric .warn{color:#f0ab45}
+.metric .bad{color:#ee7777}
+.note{margin-top:10px;font-size:12px;color:#aeb5be}
+.note b{color:#e6e9ed}
+</style><body><div class="wrap">
+<section class="card"><h2><span class="tag old">当前</span>OpenCode 用量（现状）</h2><div class="content">
+<div class="section-head">OpenCode 用量</div>
+<div class="usage">
+<div class="row"><span class="metric"><b>周</b> 4.7%</span><span class="metric dim">重置 2026-09-21 00:00</span></div>
+<div class="row"><span class="metric"><b>月</b> 65.8%</span><span class="metric dim">重置 2026-09-21 09:50</span></div>
+</div>
+<div class="note">只有 opencode 计划用量；xmkj 额度看不到。</div>
+</div></section>
+
+<section class="card"><h2><span class="tag new">新版</span>用量（合并 · 简洁）</h2><div class="content">
+<div class="section-head">用量</div>
+<div class="usage">
+<div class="row"><span class="chip oc">OC</span><span class="metric"><b>周</b> 4.7%<b>月</b> 65.8%</span></div>
+<div class="row"><span class="chip xk">xmkj</span><span class="metric"><b>剩</b> ¥109.4/120<b>月</b> ¥10.6</span></div>
+</div>
+<div class="note">一行一个 provider，周/月对称；xmkj 核心指标「剩余额度」一眼可见。重置时间戳已去掉。</div>
+</div></section>
+</div></body></html>

@@ -39,12 +39,17 @@ PlasmoidItem {
     property bool usageLoading: false
     property string usageErrorType: ""
     property string usageErrorMessage: ""
-    property real usageWeekPercent: 0
-    property string usageWeekResetsAt: ""
-    property string usageWeekStatus: ""
-    property real usageMonthPercent: 0
-    property string usageMonthResetsAt: ""
-    property string usageMonthStatus: ""
+    property bool ocOk: false
+    property real ocWeekPercent: 0
+    property string ocWeekStatus: ""
+    property real ocMonthPercent: 0
+    property string ocMonthStatus: ""
+    property bool xmkjOk: false
+    property real xmkjRemainingCny: 0
+    property real xmkjBudgetCny: 0
+    property real xmkjWeekCny: 0
+    property real xmkjMonthCny: 0
+    property string xmkjStatus: ""
 
     function statusColor(s) {
         switch (s) {
@@ -243,8 +248,9 @@ PlasmoidItem {
     //     }
     // }
 
-    // OpenCode plan usage: a separate data source, fetched only when the full
-    // representation is expanded (no Timer, no inotify). One-shot per expand.
+    // OpenCode plan + xmkj (NewAPI) usage: a separate data source, fetched only
+    // when the full representation is expanded (no Timer, no inotify). One-shot
+    // per expand. Each source is independent: one failing does not hide the other.
     Plasma5Support.DataSource {
         id: usageCli
         engine: "executable"
@@ -257,31 +263,38 @@ PlasmoidItem {
             if (exitCode !== 0 || out === "") {
                 root.usageErrorType = exitCode === 0 ? "empty_output" : "cli_error"
                 root.usageErrorMessage = exitCode === 0 ? "usage CLI produced no output" : "usage CLI exited with code " + exitCode
-                root.usageWeekPercent = 0
-                root.usageMonthPercent = 0
+                root.ocOk = false
+                root.xmkjOk = false
             } else {
                 try {
                     const json = JSON.parse(out)
                     if (!json.ok) {
                         root.usageErrorType = json.error || "unknown"
                         root.usageErrorMessage = json.message || "Unknown error"
-                        root.usageWeekPercent = 0
-                        root.usageMonthPercent = 0
+                        root.ocOk = false
+                        root.xmkjOk = false
                     } else {
-                        root.usageWeekPercent = json.weekly ? json.weekly.usagePercent || 0 : 0
-                        root.usageWeekResetsAt = json.weekly ? json.weekly.resetsAt || "" : ""
-                        root.usageWeekStatus = json.weekly ? json.weekly.status || "" : ""
-                        root.usageMonthPercent = json.monthly ? json.monthly.usagePercent || 0 : 0
-                        root.usageMonthResetsAt = json.monthly ? json.monthly.resetsAt || "" : ""
-                        root.usageMonthStatus = json.monthly ? json.monthly.status || "" : ""
+                        const oc = json.opencode || {}
+                        root.ocOk = !!oc.ok
+                        root.ocWeekPercent = oc.weekly ? oc.weekly.usagePercent || 0 : 0
+                        root.ocWeekStatus = oc.weekly ? oc.weekly.status || "" : ""
+                        root.ocMonthPercent = oc.monthly ? oc.monthly.usagePercent || 0 : 0
+                        root.ocMonthStatus = oc.monthly ? oc.monthly.status || "" : ""
+                        const xk = json.xmkj || {}
+                        root.xmkjOk = !!xk.ok
+                        root.xmkjRemainingCny = xk.remaining_cny || 0
+                        root.xmkjBudgetCny = xk.budget_limit_cny || 0
+                        root.xmkjWeekCny = xk.week_cny || 0
+                        root.xmkjMonthCny = xk.month_cny || 0
+                        root.xmkjStatus = xk.status || ""
                         root.usageErrorType = ""
                         root.usageErrorMessage = ""
                     }
                 } catch (e) {
                     root.usageErrorType = "invalid_json"
                     root.usageErrorMessage = "Failed to parse usage CLI output"
-                    root.usageWeekPercent = 0
-                    root.usageMonthPercent = 0
+                    root.ocOk = false
+                    root.xmkjOk = false
                 }
             }
         }
