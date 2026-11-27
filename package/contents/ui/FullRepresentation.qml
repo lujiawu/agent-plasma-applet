@@ -7,9 +7,15 @@ ColumnLayout {
     id: full
     anchors.fill: parent
     anchors.margins: Kirigami.Units.largeSpacing
-    Layout.minimumWidth: Kirigami.Units.gridUnit * 18
-    Layout.preferredWidth: Kirigami.Units.gridUnit * 22
+    Layout.minimumWidth: Kirigami.Units.gridUnit * 20
+    Layout.preferredWidth: Kirigami.Units.gridUnit * 26
     spacing: Kirigami.Units.smallSpacing
+
+    // 字号唯一旋钮：正文=fontBase，次级=fontBase-1，徽标=fontBase-2，潮汐标题=fontBase+2。
+    // QML 的 font 不从 Layout 继承，Label 必须逐个显式引用，否则回落系统默认字号。
+    readonly property real fontBase: Kirigami.Theme.defaultFont.pointSize + 2
+    // 用量行核心数字：比正文再大一级并加粗，形成主次对比。
+    readonly property real fontCore: Kirigami.Theme.defaultFont.pointSize + 3
 
     function statusText(s) {
         switch (s) {
@@ -44,6 +50,7 @@ ColumnLayout {
         PlasmaComponents.Label {
             text: "Agent Status"
             font.bold: true
+            font.pointSize: full.fontBase
         }
         Item { Layout.fillWidth: true }
         PlasmaComponents.Button {
@@ -81,19 +88,21 @@ ColumnLayout {
                     text: root.tideAvailable ? root.tidePhaseText() : "异常"
                     color: root.tideColor()
                     font.bold: true
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize + 2
+                    font.pointSize: full.fontBase + 2
                 }
                 Item { Layout.fillWidth: true }
                 PlasmaComponents.Label {
                     visible: root.tideAvailable && root.tideNextBoundary !== ""
                     text: "下一边界 " + root.tideNextBoundary
                     color: Kirigami.Theme.disabledTextColor
+                    font.pointSize: full.fontBase - 1
                 }
             }
             PlasmaComponents.Label {
                 Layout.fillWidth: true
                 text: root.tideAvailable ? root.tideMessage : root.tideErrorMessage
                 wrapMode: Text.Wrap
+                font.pointSize: full.fontBase
             }
             Kirigami.Separator { Layout.fillWidth: true }
             PlasmaComponents.Label {
@@ -102,6 +111,7 @@ ColumnLayout {
                 text: (root.tideTodos.label || "今日待办") + "  " + (root.tideTodos.count || 0) + " 项"
                       + ((root.tideTodos.urgent_count || 0) > 0 ? " · 高优先级 " + root.tideTodos.urgent_count + " 项" : "")
                 font.bold: true
+                font.pointSize: full.fontBase
             }
             PlasmaComponents.Label {
                 Layout.fillWidth: true
@@ -109,6 +119,7 @@ ColumnLayout {
                 text: "今日待办不可用：" + (root.tideTodos.error || "未知错误")
                 color: Kirigami.Theme.negativeTextColor
                 wrapMode: Text.Wrap
+                font.pointSize: full.fontBase
             }
             Repeater {
                 model: root.tideAvailable && root.tideTodos.available ? (root.tideTodos.items || []).slice(0, 3) : []
@@ -117,6 +128,7 @@ ColumnLayout {
                     text: "• " + modelData.title
                     elide: Text.ElideRight
                     color: modelData.priority >= 30 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                    font.pointSize: full.fontBase
                 }
             }
             PlasmaComponents.Label {
@@ -126,6 +138,7 @@ ColumnLayout {
                 color: Kirigami.Theme.negativeTextColor
                 font.bold: true
                 wrapMode: Text.Wrap
+                font.pointSize: full.fontBase
             }
         }
     }
@@ -136,6 +149,7 @@ ColumnLayout {
         text: "Agents"
         font.bold: true
         color: Kirigami.Theme.disabledTextColor
+        font.pointSize: full.fontBase
     }
 
     PlasmaComponents.Label {
@@ -143,6 +157,7 @@ ColumnLayout {
         visible: !root.loading && root.errorType === "" && root.dataAvailable
         text: "进行中 " + (root.counts.working || 0) + " · 阻塞 " + (root.counts.blocked || 0) + " · 完成 " + (root.counts.done || 0)
         color: Kirigami.Theme.disabledTextColor
+        font.pointSize: full.fontBase - 1
     }
 
     PlasmaComponents.BusyIndicator {
@@ -161,10 +176,12 @@ ColumnLayout {
             text: "Error"
             color: Kirigami.Theme.negativeTextColor
             font.bold: true
+            font.pointSize: full.fontBase
         }
         PlasmaComponents.Label {
             text: root.errorMessage || root.errorType
             wrapMode: Text.Wrap
+            font.pointSize: full.fontBase
         }
     }
 
@@ -176,12 +193,13 @@ ColumnLayout {
             text: "无正在运行的 agent"
             color: Kirigami.Theme.disabledTextColor
             wrapMode: Text.Wrap
+            font.pointSize: full.fontBase
         }
     }
 
     ListView {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.max(1, root.agents.length) * Kirigami.Units.gridUnit * 2
+        Layout.preferredHeight: Math.max(1, root.agents.length) * Kirigami.Units.gridUnit * 3
         visible: !root.loading && root.errorType === "" && root.dataAvailable
         model: root.agents
         clip: true
@@ -199,7 +217,7 @@ ColumnLayout {
             PlasmaComponents.Label {
                 text: full.agentBadge(modelData.agent)
                 font.bold: true
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize - 2
+                font.pointSize: full.fontBase - 2
                 color: modelData.agent === "opencode" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.disabledTextColor
                 Layout.alignment: Qt.AlignVCenter
             }
@@ -213,6 +231,7 @@ ColumnLayout {
                     color: modelData.status === "working"
                           ? root.statusColor("working")
                           : (modelData.focused ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor)
+                    font.pointSize: full.fontBase
                     Layout.fillWidth: true
                 }
                 PlasmaComponents.Label {
@@ -222,7 +241,7 @@ ColumnLayout {
                           ? root.statusColor("working")
                           : Kirigami.Theme.disabledTextColor
                     elide: Text.ElideRight
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize - 1
+                    font.pointSize: full.fontBase - 1
                     Layout.fillWidth: true
                 }
             }
@@ -246,8 +265,9 @@ ColumnLayout {
     //     ColumnLayout { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length > 0; spacing: Kirigami.Units.smallSpacing; Repeater { model: root.tokens; delegate: RowLayout { Layout.fillWidth: true; spacing: Kirigami.Units.smallSpacing; PlasmaComponents.Label { text: modelData.provider; elide: Text.ElideRight; Layout.fillWidth: true } PlasmaComponents.Label { text: "今 " + root.formatTokens(modelData.today_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } PlasmaComponents.Label { text: "周 " + root.formatTokens(modelData.week_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } } } }
     // }
 
-    // Usage: opencode plan + xmkj (NewAPI) quota, fetched on expand only.
+    // Usage: xmkj (NewAPI) quota + qwen (qianwen) credits, fetched on expand only.
     // One row per provider; each source is independent (one failing hides only itself).
+    // ponytail: OC plan 行暂时禁用（2026-11-27，CLI 不再输出 opencode 字段，ocOk=false 自动隐藏），行代码保留。
     ColumnLayout {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === ""
@@ -257,6 +277,7 @@ ColumnLayout {
             text: root.usageErrorType === "bb_browser_not_found" ? "未安装 bb-browser" : (root.usageErrorMessage || root.usageErrorType)
             color: Kirigami.Theme.negativeTextColor
             wrapMode: Text.Wrap
+            font.pointSize: full.fontBase
         }
         PlasmaComponents.Label {
             Layout.fillWidth: true
@@ -264,6 +285,7 @@ ColumnLayout {
             text: "用量"
             color: Kirigami.Theme.disabledTextColor
             font.bold: true
+            font.pointSize: full.fontBase
         }
         RowLayout {
             Layout.fillWidth: true
@@ -271,15 +293,19 @@ ColumnLayout {
             PlasmaComponents.Label {
                 text: "OC"
                 font.bold: true
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize - 2
+                font.pointSize: full.fontBase - 2
                 color: Kirigami.Theme.positiveTextColor
             }
             PlasmaComponents.Label {
                 text: "周 " + (root.ocWeekStatus === "ok" ? root.ocWeekPercent + "%" : "N/A")
+                font.pointSize: full.fontCore
+                font.bold: true
                 Layout.fillWidth: true
             }
             PlasmaComponents.Label {
                 text: "月 " + (root.ocMonthStatus === "ok" ? root.ocMonthPercent + "%" : "N/A")
+                font.pointSize: full.fontCore
+                font.bold: true
                 horizontalAlignment: Text.AlignRight
             }
         }
@@ -289,15 +315,40 @@ ColumnLayout {
             PlasmaComponents.Label {
                 text: "xmkj"
                 font.bold: true
-                font.pointSize: Kirigami.Theme.defaultFont.pointSize - 2
+                font.pointSize: full.fontBase - 2
                 color: Kirigami.Theme.highlightColor
             }
             PlasmaComponents.Label {
                 text: "剩 ¥" + root.xmkjRemainingCny.toFixed(1) + "/" + Math.round(root.xmkjBudgetCny)
+                font.pointSize: full.fontCore
+                font.bold: true
                 Layout.fillWidth: true
             }
             PlasmaComponents.Label {
                 text: "月 ¥" + root.xmkjMonthCny.toFixed(1)
+                font.pointSize: full.fontBase
+                horizontalAlignment: Text.AlignRight
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.usageLoading && root.usageErrorType === "" && root.qwenOk
+            PlasmaComponents.Label {
+                text: "qwen"
+                font.bold: true
+                font.pointSize: full.fontBase - 2
+                color: "#9b59b6"
+            }
+            PlasmaComponents.Label {
+                text: "已用 " + root.qwenUsed + "/" + root.qwenTotal + " (" + root.qwenUsedPct + "%)"
+                font.pointSize: full.fontCore
+                font.bold: true
+                Layout.fillWidth: true
+            }
+            PlasmaComponents.Label {
+                text: "重置 " + root.qwenResetDate.substring(5)
+                font.pointSize: full.fontBase - 1
+                color: Kirigami.Theme.disabledTextColor
                 horizontalAlignment: Text.AlignRight
             }
         }

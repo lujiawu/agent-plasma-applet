@@ -15,7 +15,10 @@ KDE Plasma 6 Applet 改造工程：把空壳 `org.kde.plasma.systemmonitor.agent
 ## 目标架构
 
 ```
-QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  herdr socket API
+QML (main/Compact/Full)
+  ├─ opencode-status → herdr socket API（快照 + --watch 事件驱动，agent 状态）
+  ├─ ai-tide-status  → dws todo + AI Tide 阶段（今日待办）
+  └─ opencode-usage  → bb-browser newapi/usage（xmkj）+ qianwen tokenplan（qwen）
 ```
 
 - `package/metadata.json`：Id 保持 `org.kde.plasma.systemmonitor.agents`，`X-Plasma-API-Minimum-Version: 6.0`，
@@ -24,6 +27,8 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  h
   **herdr socket API**（`HERDR_SOCKET_PATH`，默认 `~/.config/herdr/herdr.sock`），输出 schema_version=2 协议。
   默认单次快照（`session.snapshot`）；`--watch` 用 `events.subscribe` 订阅
   `pane.agent_status_changed` + `pane.created`/`pane.closed`，收到事件后输出一次并退出。
+- `package/contents/code/opencode-usage`：底部"用量"数据源，每个源独立失败（一源挂只藏自己那行）。
+  opencode plan 源（bb site opencode/usage）已于 2026-11-27 注释禁用，代码保留；恢复时看 CLI 内 `ponytail:` 注释。
 - `package/contents/ui/main.qml` + `CompactRepresentation.qml` + `FullRepresentation.qml`：
   Plasma 6 `PlasmoidItem`，用 `Plasma5Support.DataSource`（`engine: "executable"`）
   调 CLI。首次 `refresh()`（快照）→ `--watch` 阻塞等变化 → `onNewData` 后 500ms 重连，
@@ -43,6 +48,18 @@ QML (main/Compact/Full)  →  CLI: package/contents/code/opencode-status  →  h
 
 - `plasmoidviewer` 未安装，`pytest` 未安装。验证 CLI 用
   `python3 package/contents/code/opencode-status --pretty` 直连真实 herdr socket。
+- **测试**：`tests/test_*.py` 是纯标准库脚本，直接 `python3 tests/test_usage_cli.py` 运行
+  （无需 pytest），每改一个 CLI 跑对应那个；fixture 用 shim 注入 `BB_BROWSER`/`QIANWEN` 环境变量。
+- **外部命令必须绝对路径默认**：plasmashell 由 systemd user service 拉起，其 `PATH` 不含
+  `~/.npm-global/bin`。CLI 里 `shutil.which` 会静默找不到 `qianwen`/`dws`/`bb-browser`，表现为
+  对应行整行消失（无报错）。统一用 `os.environ.get(X, "/home/lujiawu/.npm-global/bin/...")` +
+  存在性检查 + PATH 回退（见 `BB_BROWSER`、`QIANWEN`）。
+- **生效方式**：QML 无热重载——改 QML 后 `bash scripts/install.sh`，再
+  `systemctl --user restart plasma-plasmashell.service`（或面板移除重加 applet）；
+  只改 CLI 脚本则收起再展开即生效，无需重启。
+- **字体**：`FullRepresentation.qml` 只有两个字号旋钮 `fontBase`（正文）/`fontCore`（用量核心数字）。
+  QML 的 font 不从 Layout 继承，新增 `PlasmaComponents.Label` 必须显式写
+  `font.pointSize: full.fontBase`，否则回落系统默认小字。
 - **禁止原地安装**：`kpackagetool6 --install` 的源路径**不能**是
   `~/.local/share/plasma/plasmoids/<id>` 本身——它既是源又是目标，工具会移动/吞掉
   源目录并锁死 shell cwd（`NotFound: FileSystem.access`）。必须用 `package/` 子目录

@@ -50,6 +50,11 @@ PlasmoidItem {
     property real xmkjWeekCny: 0
     property real xmkjMonthCny: 0
     property string xmkjStatus: ""
+    property bool qwenOk: false
+    property real qwenTotal: 0
+    property int qwenUsed: 0
+    property real qwenUsedPct: 0
+    property string qwenResetDate: ""
 
     function statusColor(s) {
         switch (s) {
@@ -258,6 +263,7 @@ PlasmoidItem {
         onNewData: function (sourceName, data) {
             usageCli.disconnectSource(sourceName)
             root.usageLoading = false
+            root.qwenOk = false
             const exitCode = data["exit code"]
             const out = (data["stdout"] || "").trim()
             if (exitCode !== 0 || out === "") {
@@ -274,6 +280,7 @@ PlasmoidItem {
                         root.ocOk = false
                         root.xmkjOk = false
                     } else {
+                        // opencode 源已在 CLI 侧暂时禁用（2026-11-27）：输出无 opencode 字段，ocOk 自然为 false，OC 行自动隐藏。
                         const oc = json.opencode || {}
                         root.ocOk = !!oc.ok
                         root.ocWeekPercent = oc.weekly ? oc.weekly.usagePercent || 0 : 0
@@ -287,6 +294,12 @@ PlasmoidItem {
                         root.xmkjWeekCny = xk.week_cny || 0
                         root.xmkjMonthCny = xk.month_cny || 0
                         root.xmkjStatus = xk.status || ""
+                        const qw = json.qwen || {}
+                        root.qwenOk = !!qw.ok
+                        root.qwenTotal = qw.total || 0
+                        root.qwenUsed = qw.used || 0
+                        root.qwenUsedPct = qw.used_pct || 0
+                        root.qwenResetDate = qw.reset_date || ""
                         root.usageErrorType = ""
                         root.usageErrorMessage = ""
                     }

@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""opencode-usage: read-only CLI reporting opencode plan + xmkj (NewAPI) usage.
+"""opencode-usage: read-only CLI reporting xmkj (NewAPI) + qwen (qianwen) usage.
 
-Data flow: QML -> CLI -> bb-browser site opencode/usage + newapi/usage
-The CLI shells out to bb-browser (the only way to reach opencode's plan usage
-and the NewAPI dashboard) and re-emits a subset of each JSON in the shared
-envelope (schema_version / ok / error). Each source is independent: one
-failing does not hide the other.
+Data flow: QML -> CLI -> bb-browser site newapi/usage + qianwen subscription
+The CLI shells out to bb-browser (NewAPI dashboard) and qianwen (Qwen token
+plan) and re-emits a subset of each JSON in the shared envelope
+(schema_version / ok / error). Each source is independent: one failing does
+not hide the other. The opencode plan usage source (bb site opencode/usage)
+is temporarily disabled, see main().
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
 SCHEMA_VERSION = 2
 
 BB_BROWSER = os.environ.get("BB_BROWSER", "/home/lujiawu/.npm-global/bin/bb-browser")
+QIANWEN = os.environ.get("QIANWEN", "/home/lujiawu/.npm-global/bin/qianwen")
 
 
 def emit(payload):
@@ -105,21 +108,66 @@ def xmkj_source(data):
     }
 
 
+def qwen_source():
+    # Same resolution as find_bb_browser(): absolute default first (the systemd
+    # plasmashell PATH lacks ~/.npm-global/bin), PATH lookup as fallback.
+    q = QIANWEN if os.path.exists(QIANWEN) else shutil.which("qianwen")
+    if not q:
+        return {"ok": False, "error": "cli_not_found",
+                "message": "qianwen not found", "details": QIANWEN}
+    try:
+        proc = subprocess.run(
+            [q, "subscription", "tokenplan", "status", "--format", "json"],
+            capture_output=True, text=True, timeout=20,
+        )
+    except Exception as e:
+        return {"ok": False, "error": "cli_error",
+                "message": "failed to run qianwen", "details": str(e)}
+    if proc.returncode != 0:
+        return {"ok": False, "error": "cli_error",
+                "message": "qianwen exited non-zero",
+                "details": proc.stderr.strip() or proc.stdout.strip()}
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        return {"ok": False, "error": "invalid_json",
+                "message": "qianwen output is not valid JSON", "details": str(e)}
+    m = (data.get("individual") or {}).get("monthlyCredits") or {}
+    total = m.get("total")
+    if not total:
+        return {"ok": False, "error": "not_subscribed",
+                "message": "qwen individual monthlyCredits unavailable"}
+    pct = m.get("usedPct") or 0
+    return {
+        "ok": True,
+        "total": total,
+        "used": round(total * pct / 100),
+        "used_pct": round(pct, 1),
+        "reset_date": (m.get("resetTime") or "")[:10],
+    }
+
+
 def main():
+    qw = qwen_source()
     bb = find_bb_browser()
-    if not bb:
-        return err("bb_browser_not_found",
-                   "bb-browser not found", details=BB_BROWSER)
-    oc = opencode_source(run_site(bb, "opencode/usage"))
-    xk = xmkj_source(run_site(bb, "newapi/usage"))
-    if not oc.get("ok") and not xk.get("ok"):
-        return err("cli_error", "both usage sources failed",
-                   details={"opencode": oc, "xmkj": xk})
+    if bb:
+        xk = xmkj_source(run_site(bb, "newapi/usage"))
+    else:
+        xk = {"ok": False, "error": "bb_browser_not_found",
+              "message": "bb-browser not found", "details": BB_BROWSER}
+    # ponytail: opencode plan 用量已暂时禁用（2026-11-27），原因：bb site opencode/usage
+    # 探测失败（bb-browser exited non-zero）。保留 opencode_source 代码以便后续启用；
+    # 不再输出 opencode 字段时 QML 的 ocOk 为 false，OC 行自动隐藏。
+    # oc = opencode_source(run_site(bb, "opencode/usage"))
+    if not qw.get("ok") and not xk.get("ok"):
+        return err("cli_error", "all usage sources failed",
+                   details={"qwen": qw, "xmkj": xk})
     emit({
         "schema_version": SCHEMA_VERSION,
         "ok": True,
-        "opencode": oc,
+        # "opencode": oc,
         "xmkj": xk,
+        "qwen": qw,
     })
     return 0
 
