@@ -11,7 +11,6 @@ PACKAGE_DIR="$(cd "$SCRIPT_DIR/../package" && pwd)"
 
 chmod +x "$PACKAGE_DIR/contents/code/opencode-status"
 chmod +x "$PACKAGE_DIR/contents/code/opencode-tokens"
-chmod +x "$PACKAGE_DIR/contents/code/opencode-usage"
 
 if ! command -v kpackagetool6 >/dev/null 2>&1; then
     echo "kpackagetool6 not found; install plasma-sdk or kpackagetool6 first" >&2

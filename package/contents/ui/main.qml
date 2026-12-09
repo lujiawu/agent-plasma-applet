@@ -23,18 +23,9 @@ PlasmoidItem {
     property var tideWarnings: []
 
     readonly property string cliCommand: Qt.resolvedUrl("../code/opencode-status").toString().replace("file://", "")
-    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
-    // readonly property string tokenCliCommand: Qt.resolvedUrl("../code/opencode-tokens").toString().replace("file://", "")
-    readonly property string usageCliCommand: Qt.resolvedUrl("../code/opencode-usage").toString().replace("file://", "")
+    // Token usage now lives in the mix-token-usage daemon; this is its thin CLI.
+    readonly property string usageCliCommand: "/home/lujiawu/.local/bin/mix-token-usage snapshot"
     readonly property string tideCliCommand: Qt.resolvedUrl("../code/ai-tide-status").toString().replace("file://", "")
-
-    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
-    // property bool tokenLoading: false
-    // property string tokenErrorType: ""
-    // property string tokenErrorMessage: ""
-    // property var tokens: []
-    // property real tokenWeekCny: 0
-    // property real tokenDeepseekBalance: 0
 
     property bool usageLoading: false
     property string usageErrorType: ""
@@ -50,11 +41,6 @@ PlasmoidItem {
     property real xmkjWeekCny: 0
     property real xmkjMonthCny: 0
     property string xmkjStatus: ""
-    property bool qwenOk: false
-    property real qwenTotal: 0
-    property int qwenUsed: 0
-    property real qwenUsedPct: 0
-    property string qwenResetDate: ""
 
     function statusColor(s) {
         switch (s) {
@@ -85,13 +71,6 @@ PlasmoidItem {
             case "OFF": return "已下班"
             default: return "异常"
         }
-    }
-
-    function formatTokens(n) {
-        if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"
-        if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"
-        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K"
-        return String(n)
     }
 
     // Initial snapshot (one-shot), then --watch subscribes to herdr events until
@@ -213,49 +192,8 @@ PlasmoidItem {
         }
     }
 
-    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
-    // Plasma5Support.DataSource {
-    //     id: tokenCli
-    //     engine: "executable"
-    //     connectedSources: []
-    //     onNewData: function (sourceName, data) {
-    //         tokenCli.disconnectSource(sourceName)
-    //         root.tokenLoading = false
-    //         const exitCode = data["exit code"]
-    //         const out = (data["stdout"] || "").trim()
-    //         if (exitCode !== 0 || out === "") {
-    //             root.tokenErrorType = exitCode === 0 ? "empty_output" : "cli_error"
-    //             root.tokenErrorMessage = exitCode === 0 ? "token CLI produced no output" : "token CLI exited with code " + exitCode
-    //             root.tokens = []
-    //             root.tokenDeepseekBalance = 0
-    //         } else {
-    //             try {
-    //                 const json = JSON.parse(out)
-    //                 if (!json.ok) {
-    //                     root.tokenErrorType = json.error || "unknown"
-    //                     root.tokenErrorMessage = json.message || "Unknown error"
-    //                     root.tokens = []
-    //                     root.tokenDeepseekBalance = 0
-    //                 } else {
-    //                     root.tokens = json.tokens || []
-    //                     root.tokenWeekCny = json.week_actual_cny_ds || 0
-    //                     root.tokenDeepseekBalance = json.deepseek_balance || 0
-    //                     root.tokenErrorType = ""
-    //                     root.tokenErrorMessage = ""
-    //                 }
-    //             } catch (e) {
-    //                 root.tokenErrorType = "invalid_json"
-    //                 root.tokenErrorMessage = "Failed to parse token CLI output"
-    //                 root.tokens = []
-    //                 root.tokenDeepseekBalance = 0
-    //             }
-    //         }
-    //     }
-    // }
-
-    // OpenCode plan + xmkj (NewAPI) usage: a separate data source, fetched only
-    // when the full representation is expanded (no Timer, no inotify). One-shot
-    // per expand. Each source is independent: one failing does not hide the other.
+    // Token usage: one-shot snapshot from the mix-token-usage daemon on expand.
+    // stdout is the contract (always one JSON line); exit code is diagnostic only.
     Plasma5Support.DataSource {
         id: usageCli
         engine: "executable"
@@ -263,52 +201,50 @@ PlasmoidItem {
         onNewData: function (sourceName, data) {
             usageCli.disconnectSource(sourceName)
             root.usageLoading = false
-            root.qwenOk = false
-            const exitCode = data["exit code"]
             const out = (data["stdout"] || "").trim()
-            if (exitCode !== 0 || out === "") {
-                root.usageErrorType = exitCode === 0 ? "empty_output" : "cli_error"
-                root.usageErrorMessage = exitCode === 0 ? "usage CLI produced no output" : "usage CLI exited with code " + exitCode
+            if (out === "") {
+                root.usageErrorType = "empty_output"
+                root.usageErrorMessage = "usage CLI produced no output"
                 root.ocOk = false
                 root.xmkjOk = false
-            } else {
-                try {
-                    const json = JSON.parse(out)
-                    if (!json.ok) {
-                        root.usageErrorType = json.error || "unknown"
-                        root.usageErrorMessage = json.message || "Unknown error"
-                        root.ocOk = false
-                        root.xmkjOk = false
-                    } else {
-                        // opencode 源已在 CLI 侧暂时禁用（2026-11-27）：输出无 opencode 字段，ocOk 自然为 false，OC 行自动隐藏。
-                        const oc = json.opencode || {}
-                        root.ocOk = !!oc.ok
-                        root.ocWeekPercent = oc.weekly ? oc.weekly.usagePercent || 0 : 0
-                        root.ocWeekStatus = oc.weekly ? oc.weekly.status || "" : ""
-                        root.ocMonthPercent = oc.monthly ? oc.monthly.usagePercent || 0 : 0
-                        root.ocMonthStatus = oc.monthly ? oc.monthly.status || "" : ""
-                        const xk = json.xmkj || {}
-                        root.xmkjOk = !!xk.ok
-                        root.xmkjRemainingCny = xk.remaining_cny || 0
-                        root.xmkjBudgetCny = xk.budget_limit_cny || 0
-                        root.xmkjWeekCny = xk.week_cny || 0
-                        root.xmkjMonthCny = xk.month_cny || 0
-                        root.xmkjStatus = xk.status || ""
-                        const qw = json.qwen || {}
-                        root.qwenOk = !!qw.ok
-                        root.qwenTotal = qw.total || 0
-                        root.qwenUsed = qw.used || 0
-                        root.qwenUsedPct = qw.used_pct || 0
-                        root.qwenResetDate = qw.reset_date || ""
-                        root.usageErrorType = ""
-                        root.usageErrorMessage = ""
-                    }
-                } catch (e) {
-                    root.usageErrorType = "invalid_json"
-                    root.usageErrorMessage = "Failed to parse usage CLI output"
+                return
+            }
+            try {
+                const json = JSON.parse(out)
+                if (json.schema_version !== 2) {
+                    root.usageErrorType = "unknown_version"
+                    root.usageErrorMessage = "Unsupported usage schema"
                     root.ocOk = false
                     root.xmkjOk = false
+                    return
                 }
+                if (!json.ok) {
+                    root.usageErrorType = json.error || "unknown"
+                    root.usageErrorMessage = json.message || "Unknown error"
+                    root.ocOk = false
+                    root.xmkjOk = false
+                    return
+                }
+                const oc = json.opencode || {}
+                root.ocOk = !!oc.ok
+                root.ocWeekPercent = oc.weekly ? oc.weekly.usagePercent || 0 : 0
+                root.ocWeekStatus = oc.weekly ? oc.weekly.status || "" : ""
+                root.ocMonthPercent = oc.monthly ? oc.monthly.usagePercent || 0 : 0
+                root.ocMonthStatus = oc.monthly ? oc.monthly.status || "" : ""
+                const xk = json.xmkj || {}
+                root.xmkjOk = !!xk.ok
+                root.xmkjRemainingCny = xk.remaining_cny || 0
+                root.xmkjBudgetCny = xk.budget_limit_cny || 0
+                root.xmkjWeekCny = xk.week_cny || 0
+                root.xmkjMonthCny = xk.month_cny || 0
+                root.xmkjStatus = xk.status || ""
+                root.usageErrorType = ""
+                root.usageErrorMessage = ""
+            } catch (e) {
+                root.usageErrorType = "invalid_json"
+                root.usageErrorMessage = "Failed to parse usage CLI output"
+                root.ocOk = false
+                root.xmkjOk = false
             }
         }
     }
@@ -325,15 +261,10 @@ PlasmoidItem {
     // Lazy fetch: connect usage CLI on expand, disconnect on collapse.
     onExpandedChanged: {
         if (root.expanded) {
-            // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
-            // root.tokenLoading = true
-            // tokenCli.connectSource(tokenCliCommand)
             root.usageLoading = true
             usageCli.connectSource(usageCliCommand)
             root.refreshTide()
         } else {
-            // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
-            // tokenCli.disconnectSource(tokenCliCommand)
             usageCli.disconnectSource(usageCliCommand)
             tideCli.disconnectSource(tideCliCommand)
             root.tideLoading = false

@@ -45,13 +45,13 @@ token CLI 自身维护的派生数据文件（默认 `~/.config/ds-balance.log`�
 _Avoid_: state file
 
 **OpenCode usage**:
-opencode 订阅/计划用量，由 `bb-browser site opencode/usage` 提供，分 `rolling` / `weekly` / `monthly` 三窗口（各含 `usagePercent` / `resetsAt` / `status`）。本 applet 仅展示 `weekly` / `monthly` 的 `usagePercent`。
+opencode-go 订阅用量，由 `mix-token-usage` daemon 调官方 `/inference/go/v1/usage` 提供，含 `weekly` / `monthly` 的 `usagePercent` / `resetsAt` / `status`。本 applet 仅展示 `weekly` / `monthly` 的 `usagePercent`。
 _Avoid_: token
 
 **xmkj usage**:
-NewAPI 网关（`192.168.1.210:3421`）的用户用量：剩余额度（CNY）、预算、周/月消耗，由 `bb-browser site newapi/usage` 提供，依赖浏览器已登录 newapi 会话。本 applet 展示剩余额度与本月消耗。
+NewAPI 网关的用户用量：剩余额度（CNY）、预算、周/月消耗，由 `mix-token-usage` daemon 提供。本 applet 展示剩余额度与本月消耗。
 _Avoid_: token, quota
 
-**bb-browser**:
-获取 OpenCode usage 与 xmkj usage 的 CLI，固定路径 `~/.npm-global/bin/bb-browser`；由 `opencode-usage` 子进程调用。
-_Avoid_: browser
+**mix-token-usage**:
+独立的 token 用量 daemon，契约见 `~/github/mix-token-usage/docs/ui-integration.md`；本 applet 通过绝对路径 `/home/lujiawu/.local/bin/mix-token-usage snapshot` 取一行 JSON 快照。
+_Avoid_: bb-browser, CLI

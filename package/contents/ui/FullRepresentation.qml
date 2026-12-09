@@ -254,27 +254,15 @@ ColumnLayout {
         Layout.topMargin: Kirigami.Units.smallSpacing
     }
 
-    // ponytail: opencode-tokens 链路已移除（2026-09-01），原因：token 用量需求不再由 plasmoid 展示。
-    // ColumnLayout {
-    //     Layout.fillWidth: true
-    //     visible: !root.loading && root.errorType === ""
-    //     PlasmaComponents.Label { text: "Token 用量"; color: Kirigami.Theme.disabledTextColor; font.bold: true; Layout.fillWidth: true }
-    //     PlasmaComponents.Label { Layout.fillWidth: true; visible: root.tokenLoading; text: "读取 token 用量…"; color: Kirigami.Theme.disabledTextColor }
-    //     PlasmaComponents.Label { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType !== ""; text: root.tokenErrorType === "usage_not_found" ? "无 opencode 用量数据" : (root.tokenErrorMessage || root.tokenErrorType); color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap }
-    //     PlasmaComponents.Label { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length === 0; text: "本周无 token 用量"; color: Kirigami.Theme.disabledTextColor }
-    //     ColumnLayout { Layout.fillWidth: true; visible: !root.tokenLoading && root.tokenErrorType === "" && root.tokens.length > 0; spacing: Kirigami.Units.smallSpacing; Repeater { model: root.tokens; delegate: RowLayout { Layout.fillWidth: true; spacing: Kirigami.Units.smallSpacing; PlasmaComponents.Label { text: modelData.provider; elide: Text.ElideRight; Layout.fillWidth: true } PlasmaComponents.Label { text: "今 " + root.formatTokens(modelData.today_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } PlasmaComponents.Label { text: "周 " + root.formatTokens(modelData.week_token); horizontalAlignment: Text.AlignRight; color: Kirigami.Theme.disabledTextColor } } } }
-    // }
-
-    // Usage: xmkj (NewAPI) quota + qwen (qianwen) credits, fetched on expand only.
+    // Usage: xmkj + opencode-go from mix-token-usage, fetched on expand only.
     // One row per provider; each source is independent (one failing hides only itself).
-    // ponytail: OC plan 行暂时禁用（2026-11-27，CLI 不再输出 opencode 字段，ocOk=false 自动隐藏），行代码保留。
     ColumnLayout {
         Layout.fillWidth: true
         visible: !root.loading && root.errorType === ""
         PlasmaComponents.Label {
             Layout.fillWidth: true
             visible: !root.usageLoading && root.usageErrorType !== ""
-            text: root.usageErrorType === "bb_browser_not_found" ? "未安装 bb-browser" : (root.usageErrorMessage || root.usageErrorType)
+            text: root.usageErrorType === "daemon_unavailable" ? "用量服务不可用" : (root.usageErrorMessage || root.usageErrorType)
             color: Kirigami.Theme.negativeTextColor
             wrapMode: Text.Wrap
             font.pointSize: full.fontBase
@@ -327,28 +315,6 @@ ColumnLayout {
             PlasmaComponents.Label {
                 text: "月 ¥" + root.xmkjMonthCny.toFixed(1)
                 font.pointSize: full.fontBase
-                horizontalAlignment: Text.AlignRight
-            }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            visible: !root.usageLoading && root.usageErrorType === "" && root.qwenOk
-            PlasmaComponents.Label {
-                text: "qwen"
-                font.bold: true
-                font.pointSize: full.fontBase - 2
-                color: "#9b59b6"
-            }
-            PlasmaComponents.Label {
-                text: "已用 " + root.qwenUsed + "/" + root.qwenTotal + " (" + root.qwenUsedPct + "%)"
-                font.pointSize: full.fontCore
-                font.bold: true
-                Layout.fillWidth: true
-            }
-            PlasmaComponents.Label {
-                text: "重置 " + root.qwenResetDate.substring(5)
-                font.pointSize: full.fontBase - 1
-                color: Kirigami.Theme.disabledTextColor
                 horizontalAlignment: Text.AlignRight
             }
         }
