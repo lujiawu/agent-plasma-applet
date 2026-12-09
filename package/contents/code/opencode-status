@@ -2,8 +2,9 @@
 """agent-status: read-only CLI that lists agent statuses from the herdr socket API.
 
 Data flow: QML -> CLI -> herdr socket API (session.snapshot + events.subscribe).
-The CLI never writes any file. In --watch mode it subscribes to
-pane.agent_status_changed events via the herdr socket, then prints the state
+The CLI never writes any file. All running herdr sessions are discovered and
+their agent lists merged. In --watch mode it subscribes to
+pane.agent_status_changed events on every session socket, then prints the state
 once and exits. QML reconnects after each result, keeping the chain
 event-driven (no timer polling).
 
@@ -11,18 +12,42 @@ ponytail: 已移除 ~/.cache/agent-status.json 监听（旧链路：herdr-bridge
 + inotify 监听父目录）。数据源改为直连 herdr socket API，无中间文件。
 """
 import argparse
+import glob
 import json
 import os
+import select
 import socket
 import sys
 from datetime import datetime, timezone
 
 SCHEMA_VERSION = 2
 
-SOCKET_PATH = os.environ.get(
-    "HERDR_SOCKET_PATH",
-    os.path.expanduser("~/.config/herdr/herdr.sock"),
-)
+HERDR_ROOT = os.path.expanduser("~/.config/herdr")
+DEFAULT_SOCKET = os.path.join(HERDR_ROOT, "herdr.sock")
+
+
+def discover_sockets():
+    """Return [(session_name, socket_path), ...] for running herdr sessions.
+
+    HERDR_SOCKET_PATH overrides discovery; ':' separates multiple sockets.
+    """
+    override = os.environ.get("HERDR_SOCKET_PATH")
+    if override:
+        pairs = []
+        for path in override.split(os.pathsep):
+            if not path:
+                continue
+            parent = os.path.dirname(os.path.abspath(path))
+            name = "default" if parent == HERDR_ROOT else os.path.basename(parent)
+            pairs.append((name, path))
+        return pairs
+    pairs = [("default", DEFAULT_SOCKET)]
+    for d in sorted(glob.glob(os.path.join(HERDR_ROOT, "sessions", "*"))):
+        path = os.path.join(d, "herdr.sock")
+        if os.path.exists(path):
+            pairs.append((os.path.basename(d), path))
+    return [(name, path) for name, path in pairs if os.path.exists(path)]
+
 
 STATUSES = ("working", "blocked", "done", "idle", "unknown")
 
@@ -42,10 +67,10 @@ def err(error, message, details=None, code=1, pretty=False):
     return code
 
 
-def rpc(method, params, timeout=3):
-    """Send a JSON-RPC request to the herdr socket and return the response dict."""
+def rpc(method, params, sock_path, timeout=3):
+    """Send a JSON-RPC request to one herdr socket and return the response dict."""
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.connect(SOCKET_PATH)
+    sock.connect(sock_path)
     try:
         req = {"id": "opencode-status", "method": method, "params": params}
         sock.sendall(json.dumps(req).encode() + b"\n")
@@ -56,81 +81,111 @@ def rpc(method, params, timeout=3):
     return json.loads(data.decode())
 
 
-def read_state(pretty):
-    """Fetch agent statuses from the herdr socket API."""
-    try:
-        resp = rpc("session.snapshot", {})
-    except (OSError, ValueError) as e:
-        return None, err("herdr_unreachable", "could not reach herdr socket",
-                         details=str(e), code=2, pretty=pretty)
-    if "error" in resp:
-        return None, err("herdr_error", resp["error"].get("message", "herdr API error"),
-                         details=resp["error"], code=2, pretty=pretty)
-    snap = resp.get("result", {}).get("snapshot", {})
-    ws_labels = {w["workspace_id"]: w.get("label", "")
-                 for w in snap.get("workspaces", [])}
+def read_state(pretty, sockets):
+    """Fetch and merge agent statuses from every running herdr session."""
     agents = []
-    for p in snap.get("panes", []):
-        if not p.get("agent"):
+    reached = 0
+    for session, path in sockets:
+        try:
+            resp = rpc("session.snapshot", {}, path)
+        except (OSError, ValueError):
+            continue  # 单个 session 不可用不影响其余 session
+        if "error" in resp:
             continue
-        status = p.get("agent_status") if p.get("agent_status") in STATUSES else "unknown"
-        if status == "idle":
-            status = "done"  # idle 归一化为 done，顶部计数与列表一致
-        cwd = p.get("cwd") or ""
-        title = p.get("terminal_title_stripped") or ""
-        if title.startswith("OC | "):
-            title = title[5:]
-        agents.append({
-            "status": status,
-            "folder": cwd,
-            "folder_basename": os.path.basename(cwd.rstrip("/")) if cwd else "",
-            "workspace": ws_labels.get(p.get("workspace_id"), ""),
-            "title": title,
-            "agent": p.get("agent") or "",
-            "session_id": (p.get("agent_session") or {}).get("value") or "",
-            "focused": bool(p.get("focused")),
-        })
+        reached += 1
+        snap = resp.get("result", {}).get("snapshot", {})
+        ws_labels = {w["workspace_id"]: w.get("label", "")
+                     for w in snap.get("workspaces", [])}
+        for p in snap.get("panes", []):
+            if not p.get("agent"):
+                continue
+            status = p.get("agent_status") if p.get("agent_status") in STATUSES else "unknown"
+            if status == "idle":
+                status = "done"  # idle 归一化为 done，顶部计数与列表一致
+            cwd = p.get("cwd") or ""
+            title = p.get("terminal_title_stripped") or ""
+            if title.startswith("OC | "):
+                title = title[5:]
+            agents.append({
+                "status": status,
+                "folder": cwd,
+                "folder_basename": os.path.basename(cwd.rstrip("/")) if cwd else "",
+                "workspace": ws_labels.get(p.get("workspace_id"), ""),
+                "title": title,
+                "agent": p.get("agent") or "",
+                "session_id": (p.get("agent_session") or {}).get("value") or "",
+                "session": session,
+                "focused": bool(p.get("focused")),
+            })
+    if not reached:
+        return None, err("herdr_unreachable", "could not reach any herdr socket",
+                         details=[path for _, path in sockets], code=2, pretty=pretty)
     # 排序：focused 优先，然后 working > blocked > done > unknown
     status_priority = {"working": 0, "blocked": 1, "done": 2, "unknown": 3}
     agents.sort(key=lambda a: (not a["focused"], status_priority.get(a["status"], 3)))
     return agents, 0
 
 
-def wait_for_change():
-    """Subscribe to pane.agent_status_changed events via the herdr socket.
-    Returns True on change; False on fatal setup failure."""
+def wait_for_change(sockets):
+    """Subscribe to pane events on all sessions; return True on the first event."""
+    socks = []
+    bufs = {}
     try:
-        resp = rpc("session.snapshot", {})
-        pane_ids = [p["pane_id"]
-                    for p in resp.get("result", {}).get("snapshot", {}).get("panes", [])]
-        subs = [{"type": "pane.agent_status_changed", "pane_id": pid} for pid in pane_ids]
-        subs += [{"type": "pane.created"}, {"type": "pane.closed"}]
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.connect(SOCKET_PATH)
-        req = {"id": "opencode-status-watch", "method": "events.subscribe",
-               "params": {"subscriptions": subs}}
-        sock.sendall(json.dumps(req).encode() + b"\n")
-        buf = b""
-        while True:
-            data = sock.recv(65536)
-            if not data:
-                return False
-            buf += data
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
-                if not line.strip():
+        for _session, path in sockets:
+            sock = None
+            try:
+                resp = rpc("session.snapshot", {}, path)
+                pane_ids = [p["pane_id"] for p in resp.get("result", {})
+                            .get("snapshot", {}).get("panes", [])]
+                subs = [{"type": "pane.agent_status_changed", "pane_id": pid}
+                        for pid in pane_ids]
+                subs += [{"type": "pane.created"}, {"type": "pane.closed"}]
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.connect(path)
+                req = {"id": "opencode-status-watch", "method": "events.subscribe",
+                       "params": {"subscriptions": subs}}
+                sock.sendall(json.dumps(req).encode() + b"\n")
+            except (OSError, ValueError, KeyError):
+                if sock is not None:
+                    sock.close()
+                continue  # 单个 session 订阅失败不影响其余 session
+            socks.append(sock)
+            bufs[sock] = b""
+        if not socks:
+            return False
+        while socks:
+            readable, _, _ = select.select(socks, [], [])
+            for sock in readable:
+                try:
+                    data = sock.recv(65536)
+                except OSError:
+                    data = b""
+                if not data:
+                    socks.remove(sock)
+                    bufs.pop(sock, None)
+                    sock.close()
                     continue
-                evt = json.loads(line.decode())
-                if "id" in evt:
-                    continue  # subscription_started 响应
-                return True  # 事件推送
+                bufs[sock] += data
+                while b"\n" in bufs[sock]:
+                    line, bufs[sock] = bufs[sock].split(b"\n", 1)
+                    if not line.strip():
+                        continue
+                    try:
+                        evt = json.loads(line.decode())
+                    except ValueError:
+                        continue
+                    if "id" in evt:
+                        continue  # subscription_started 响应
+                    return True
+        return False
     except (OSError, ValueError):
         return False
     finally:
-        try:
-            sock.close()
-        except Exception:
-            pass
+        for sock in socks:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 def main():
@@ -140,11 +195,12 @@ def main():
     parser.add_argument("--pretty", action="store_true", help="pretty-print JSON output")
     args = parser.parse_args()
 
-    if args.watch and not wait_for_change():
+    sockets = discover_sockets()
+    if args.watch and not wait_for_change(sockets):
         return err("watch_failed", "could not subscribe to herdr events",
-                   details=SOCKET_PATH, code=2, pretty=args.pretty)
+                   details=[path for _, path in sockets], code=2, pretty=args.pretty)
 
-    agents, rc = read_state(args.pretty)
+    agents, rc = read_state(args.pretty, sockets)
     if agents is None:
         return rc
 

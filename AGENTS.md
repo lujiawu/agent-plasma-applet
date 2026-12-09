@@ -55,8 +55,10 @@ QML (main/Compact/Full)
   对应行整行消失（无报错）。统一用 `os.environ.get(X, "/home/lujiawu/.npm-global/bin/...")` +
   存在性检查 + PATH 回退（见 `BB_BROWSER`、`QIANWEN`）。
 - **生效方式**：QML 无热重载——改 QML 后 `bash scripts/install.sh`，再
-  `systemctl --user restart plasma-plasmashell.service`（或面板移除重加 applet）；
-  只改 CLI 脚本则收起再展开即生效，无需重启。
+  `systemctl --user restart plasma-plasmashell.service`（或面板移除重加 applet）。
+  只改 CLI 脚本也必须先 `bash scripts/install.sh` 更新安装副本；若已有
+  `opencode-status --watch` 子进程在跑，`watching=true` 会挡住 `refresh()`，收起再展开
+  不会重连——杀掉该 watch 进程或重启 plasmashell 才会加载新 CLI。
 - **字体**：`FullRepresentation.qml` 只有两个字号旋钮 `fontBase`（正文）/`fontCore`（用量核心数字）。
   QML 的 font 不从 Layout 继承，新增 `PlasmaComponents.Label` 必须显式写
   `font.pointSize: full.fontBase`，否则回落系统默认小字。
@@ -67,7 +69,9 @@ QML (main/Compact/Full)
   `bash /home/lujiawu/scripts/org.kde.plasma.systemmonitor.agents/scripts/install.sh`
   （`install.sh` 用 `BASH_SOURCE` 解析路径，从不 `cd` 进源/目标目录，故 `cd /tmp`
   多余且会破坏相对路径）。仅当 cwd 已锁死时，先在新 shell `cd /tmp` 解锁。
-- herdr socket：`~/.config/herdr/herdr.sock`（`HERDR_SOCKET_PATH` 环境变量）。
+- herdr socket：发现所有运行中的 session（`~/.config/herdr/herdr.sock` +
+  `~/.config/herdr/sessions/*/herdr.sock`），`HERDR_SOCKET_PATH` 可覆盖（`:` 分隔多个）。
+  CLI 合并各 session 的 agent，每条带 `session` 名；单源失败跳过，全部失败才报错。
   每个 RPC 请求用**新连接**（一次性请求-响应）；`events.subscribe` 例外——返回
   `subscription_started` 后保持连接，事件实时推送（有 `id` 是响应，有 `event` 是事件）。
 - agent 字段映射（herdr snapshot → CLI 输出）：`status` ← `agent_status`、

@@ -25,7 +25,7 @@ _Avoid_: state
 _Avoid_: cache
 
 **herdr socket API**:
-`~/.config/herdr/herdr.sock`（`HERDR_SOCKET_PATH`），CLI 唯一数据源。`session.snapshot` 取快照，`events.subscribe` 订阅 `pane.agent_status_changed` 事件。
+CLI 唯一数据源。发现所有运行中的 session socket（`~/.config/herdr/herdr.sock` + `~/.config/herdr/sessions/*/herdr.sock`），`HERDR_SOCKET_PATH` 可覆盖。`session.snapshot` 取快照，`events.subscribe` 订阅 `pane.agent_status_changed` 事件；各 session 的 agent 合并输出，每条带 `session` 名。
 _Avoid_: bridge
 
 **Token**:

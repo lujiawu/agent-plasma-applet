@@ -7,9 +7,11 @@ for reviewing CLI/QML changes. Future enhancements are NOT covered here.
 ## 1. Overview
 
 A read-only KDE Plasma 6 applet that shows the **current status** of herdr
-agents from the **herdr socket API** (`HERDR_SOCKET_PATH`, default
-`~/.config/herdr/herdr.sock`). It never writes to, migrates, or copies any
-herdr file or socket.
+agents from the **herdr socket API**. It discovers every running herdr session
+(`~/.config/herdr/herdr.sock` + `~/.config/herdr/sessions/*/herdr.sock`) and
+merges their agents; `$HERDR_SOCKET_PATH` overrides discovery (`:` separates
+multiple sockets). It never writes to, migrates, or copies any herdr file or
+socket.
 
 ## 2. Architecture & Data Flow
 
@@ -45,12 +47,14 @@ opencode-status [--watch] [--pretty]
 ```
 
 - `--watch`: subscribe to `pane.agent_status_changed` + `pane.created`/
-  `pane.closed` via `events.subscribe` on the herdr socket, block until an
-  event arrives, then print once and exit. Default (no `--watch`) is a one-shot
-  snapshot. `--watch` setup failure -> `watch_failed` (exit 2).
+  `pane.closed` via `events.subscribe` on **every** discovered session socket,
+  block until an event arrives from any of them, then print once and exit.
+  Default (no `--watch`) is a one-shot merged snapshot. No socket could be
+  subscribed -> `watch_failed` (exit 2).
 - `--pretty`: pretty-print JSON (human inspection only; QML uses compact).
 
-Socket path: `$HERDR_SOCKET_PATH`, else `~/.config/herdr/herdr.sock`.
+Socket paths: see §5. Each session is queried independently; a dead session is
+skipped while the others still render.
 
 Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
 
@@ -68,7 +72,8 @@ Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
       "status": "working",
       "folder": "/home/u/gitlab/c-iot-server",
       "workspace": "c-iot-server",
-      "title": "完善设备心跳与 OTA 状态处理"
+      "title": "完善设备心跳与 OTA 状态处理",
+      "session": "default"
     }
   ],
   "queried_at": "2026-08-03T07:36:36.946831+00:00",
@@ -87,12 +92,17 @@ Output (single JSON object on stdout, UTF-8, `ensure_ascii=False`):
   `folder` <- `cwd`, `workspace` <- workspace `label`, `title` <-
   `terminal_title_stripped` (with `OC | ` prefix stripped).
 
-## 5. Socket Path Priority
+## 5. Socket Discovery
 
-Resolved in order:
+- `$HERDR_SOCKET_PATH` set -> use exactly those paths (`:`-separated); one path
+  keeps the single-session behaviour.
+- Otherwise, in order: `~/.config/herdr/herdr.sock` (session `default`), then
+  `~/.config/herdr/sessions/*/herdr.sock` (session = directory name). Only
+  sockets that exist are used.
 
-1. `$HERDR_SOCKET_PATH`
-2. `~/.config/herdr/herdr.sock`
+Each snapshot is fetched with a fresh connection. `session` identifies the
+source session of each agent; a session's workspace labels are resolved only
+within that session's snapshot (`workspace_id` may collide across sessions).
 
 ## 6. Read-Only Guarantees
 
@@ -109,9 +119,8 @@ Resolved in order:
 
 | error              | exit | trigger                                          |
 | ------------------ | ---- | ------------------------------------------------ |
-| `herdr_unreachable`| 2    | socket connect / RPC failed (herdr not running)  |
-| `herdr_error`      | 2    | herdr API returned an error response             |
-| `watch_failed`     | 2    | events.subscribe setup failed                    |
+| `herdr_unreachable`| 2    | no session socket reachable / all snapshots failed |
+| `watch_failed`     | 2    | events.subscribe failed on every session socket   |
 
 ## 8. QML Contract
 

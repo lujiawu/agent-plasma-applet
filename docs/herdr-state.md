@@ -1,7 +1,10 @@
 # herdr socket API 只读约定
 
-`opencode-status` CLI 的唯一数据源是 **herdr socket API**（`HERDR_SOCKET_PATH`，
-默认 `~/.config/herdr/herdr.sock`）。CLI 只读，绝不写/删任何 herdr 文件或 socket。
+`opencode-status` CLI 的唯一数据源是 **herdr socket API**。它发现并合并所有运行中的
+session：`~/.config/herdr/herdr.sock`（`default`）+ `~/.config/herdr/sessions/*/herdr.sock`；
+`HERDR_SOCKET_PATH` 可覆盖（`:` 分隔多个）。CLI 只读，绝不写/删任何 herdr 文件或 socket。
+
+单个 session 挂掉时跳过它，其余照常显示；全部不可用才报 `herdr_unreachable`。
 
 ## 数据获取
 
@@ -18,6 +21,7 @@
 | `folder` | `cwd`               | agent 工作目录 |
 | `workspace` | workspace `label` | 从 `snapshot.workspaces` 按 `workspace_id` 映射 |
 | `title`  | `terminal_title_stripped` | 去掉 `OC | ` 前缀 |
+| `session` | socket 来源              | `default` 或 session 目录名 |
 
 ## 只读约定（铁律）
 

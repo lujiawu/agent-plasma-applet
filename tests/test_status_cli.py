@@ -106,7 +106,11 @@ class MockHerdr:
 
 
 def run_cli(sock_path, extra=None):
-    env = dict(os.environ, HERDR_SOCKET_PATH=str(sock_path))
+    if isinstance(sock_path, (list, tuple)):
+        value = os.pathsep.join(str(p) for p in sock_path)
+    else:
+        value = str(sock_path)
+    env = dict(os.environ, HERDR_SOCKET_PATH=value)
     cmd = [sys.executable, str(CLI)]
     if extra:
         cmd += extra
@@ -178,6 +182,45 @@ def main():
         rc, out, err = run_cli(sock, ["--pretty"])
         check("pretty parseable", rc == 0 and json.loads(out)["ok"])
 
+        # 5. 多 session 聚合：两个 mock server 的 agent 合并，带 session 字段
+        a_dir, b_dir = tmp / "alpha", tmp / "beta"
+        a_dir.mkdir()
+        b_dir.mkdir()
+        sock_a, sock_b = a_dir / "herdr.sock", b_dir / "herdr.sock"
+        mock_a = MockHerdr(sock_a,
+                           [pane("wA:p1", "opencode", "working", "/u/a", "OC | A", "wA")],
+                           [{"workspace_id": "wA", "label": "alpha"}])
+        mock_b = MockHerdr(sock_b,
+                           [pane("wB:p1", "opencode", "blocked", "/u/b", "OC | B", "wB"),
+                            pane("wB:p2", "hermes", "done", "/u/b2", None, "wB")],
+                           [{"workspace_id": "wB", "label": "beta"}])
+        time.sleep(0.2)
+        rc, out, err = run_cli([sock_a, sock_b])
+        j = json.loads(out)
+        check("multi-session ok", rc == 0 and j["ok"])
+        check("multi-session count", j["count"] == 3)
+        check("multi-session counts", j["counts"]["working"] == 1
+              and j["counts"]["blocked"] == 1 and j["counts"]["done"] == 1)
+        check("multi-session names", {a["session"] for a in j["agents"]} == {"alpha", "beta"})
+        check("multi-session workspace not mixed",
+              {a["workspace"] for a in j["agents"]} == {"alpha", "beta"})
+
+        # 6. --watch：任一 session 推事件都能触发退出
+        proc = subprocess.Popen(
+            [sys.executable, str(CLI), "--watch"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=dict(os.environ, HERDR_SOCKET_PATH=os.pathsep.join([str(sock_a), str(sock_b)])),
+        )
+        time.sleep(0.4)
+        check("multi-watch blocks (still running)", proc.poll() is None)
+        out = proc.stdout.readline()
+        proc.wait(timeout=5)
+        check("multi-watch exit=0", proc.returncode == 0)
+        j = json.loads(out)
+        check("multi-watch got merged state", j["ok"] and j["count"] == 3)
+
+        mock_a.stop()
+        mock_b.stop()
         mock.stop()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
