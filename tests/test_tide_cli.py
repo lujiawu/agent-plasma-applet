@@ -45,6 +45,11 @@ def main():
         dws.write_text("#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"todoCards\":[]}}'\n", encoding="utf-8")
         rc, state = run_cli(home, dws)
         check("empty today switches to tomorrow", rc == 0 and state["todos"]["label"] == "明日待办")
+        dws.write_text("#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"todoCards\":null}}'\n", encoding="utf-8")
+        rc, state = run_cli(home, dws)
+        check("null todoCards treated as empty", rc == 0 and state["todos"]["available"]
+              and state["todos"]["count"] == 0)
+        check("null todoCards no format warning", not any("格式无效" in w for w in state["warnings"]))
         print("\n%d passed, %d failed" % (PASS, FAIL))
         return 1 if FAIL else 0
     finally:

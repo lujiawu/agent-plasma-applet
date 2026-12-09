@@ -38,7 +38,7 @@ def read_todos(day):
         if result.returncode or payload.get("success") is False:
             raise ValueError(payload.get("message") or result.stderr.strip() or "dws todo 查询失败")
         result_data = payload.get("result", [])
-        items = result_data.get("todoCards", []) if isinstance(result_data, dict) else result_data
+        items = (result_data.get("todoCards") or []) if isinstance(result_data, dict) else result_data
         if not isinstance(items, list):
             raise ValueError("dws todo 返回格式无效")
     except (OSError, subprocess.TimeoutExpired, ValueError, json.JSONDecodeError) as exc:
